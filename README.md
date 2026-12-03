@@ -23,8 +23,8 @@
 > **ElasticSearch（搜索引擎）** 基于 Lucene 的分布式搜索与数据分析引擎，核心是**倒排索引**（词 → 文档列表），所以“按关键词搜商品、按价格/品牌/销量多条件筛选、排序、分词高亮”能做到毫秒级。MySQL 的 `like '%关键词%'` 无法使用索引，数据量大就会全表扫描，所以商品搜索单独交给 ES，MySQL 只负责存准数据。
 >
 > **MinIO（对象存储）** 用来存**文件**：商品图片、视频、用户头像、订单附件。它兼容亚马逊 S3 协议，可以私有化部署，支持纠删码，即使部分磁盘损坏也不至于丢数据。为什么不用数据库存图片？因为二进制大文件会拖垮数据库，且不利于 CDN 分发。相当于**自建版阿里云 OSS**。
+<img width="574" height="588" alt="Snipaste_2026-12-04_01-27-03" src="https://github.com/user-attachments/assets/6c252c0e-8d1e-4df3-b85a-0ea2c15398d9" />
 
-<img src="docs\img\Snipaste_2026-12-04_01-27-03.png" alt="Snipaste_2026-12-04_01-27-03" style="zoom: 80%;" />
 
 Author:
 - Feng Yuyang
