@@ -1,0 +1,10 @@
+server:
+  port: ${SERVER_PORT:9114}
+spring:
+  application:
+    name: product-service
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

@@ -1,0 +1,57 @@
+name: taobay-local
+services:
+  auth:
+    build: ../backend/services/auth
+    ports:
+      - "127.0.0.1:9101:9101"
+  rbac:
+    build: ../backend/services/rbac
+    ports:
+      - "127.0.0.1:9102:9102"
+  multishop:
+    build: ../backend/services/multishop
+    ports:
+      - "127.0.0.1:9103:9103"
+  user:
+    build: ../backend/services/user
+    ports:
+      - "127.0.0.1:9105:9105"
+  order:
+    build: ../backend/services/order
+    ports:
+      - "127.0.0.1:9106:9106"
+  search:
+    build: ../backend/services/search
+    ports:
+      - "127.0.0.1:9108:9108"
+  platform:
+    build: ../backend/services/platform
+    ports:
+      - "127.0.0.1:9112:9112"
+  payment:
+    build: ../backend/services/payment
+    ports:
+      - "127.0.0.1:9113:9113"
+  product:
+    build: ../backend/services/product
+    ports:
+      - "127.0.0.1:9114:9114"
+  biz:
+    build: ../backend/services/biz
+    ports:
+      - "127.0.0.1:9000:9000"
+  gateway:
+    build: ../backend/gateway
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      AUTH_URL: http://auth:9101
+      RBAC_URL: http://rbac:9102
+      MULTISHOP_URL: http://multishop:9103
+      USER_URL: http://user:9105
+      ORDER_URL: http://order:9106
+      SEARCH_URL: http://search:9108
+      PLATFORM_URL: http://platform:9112
+      PAYMENT_URL: http://payment:9113
+      PRODUCT_URL: http://product:9114
+      BIZ_URL: http://biz:9000

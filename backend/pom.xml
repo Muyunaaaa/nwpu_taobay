@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>3.5.16</version>
+        <relativePath/>
+    </parent>
+    <groupId>com.nwpu.taobay</groupId>
+    <artifactId>taobay-backend</artifactId>
+    <version>0.0.1-SNAPSHOT</version>
+    <packaging>pom</packaging>
+    <modules>
+        <module>services/auth</module>
+        <module>services/rbac</module>
+        <module>services/multishop</module>
+        <module>services/user</module>
+        <module>services/order</module>
+        <module>services/search</module>
+        <module>services/platform</module>
+        <module>services/payment</module>
+        <module>services/product</module>
+        <module>services/biz</module>
+        <module>gateway</module>
+    </modules>
+</project>
