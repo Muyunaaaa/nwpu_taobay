@@ -26,7 +26,7 @@
 
 <img src="docs\img\Snipaste_2026-12-04_01-27-03.png" alt="Snipaste_2026-12-04_01-27-03" style="zoom: 80%;" />
 
-Author: 
+Author:
 - Feng Yuyang
 - Zhao WenXuan
 - Sun Na
