@@ -1,0 +1,10 @@
+server:
+  port: ${SERVER_PORT:9106}
+spring:
+  application:
+    name: order-service
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

@@ -1,0 +1,10 @@
+server:
+  port: ${SERVER_PORT:9108}
+spring:
+  application:
+    name: search-service
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

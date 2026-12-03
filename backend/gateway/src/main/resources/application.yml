@@ -1,0 +1,55 @@
+server:
+  port: ${SERVER_PORT:8080}
+spring:
+  application:
+    name: gateway
+  cloud:
+    gateway:
+      server:
+        webmvc:
+          routes:
+            - id: auth
+              uri: ${AUTH_URL:http://localhost:9101}
+              predicates:
+                - Path=/mall4cloud_auth/**
+            - id: rbac
+              uri: ${RBAC_URL:http://localhost:9102}
+              predicates:
+                - Path=/mall4cloud_rbac/**
+            - id: multishop
+              uri: ${MULTISHOP_URL:http://localhost:9103}
+              predicates:
+                - Path=/mall4cloud_multishop/**
+            - id: user
+              uri: ${USER_URL:http://localhost:9105}
+              predicates:
+                - Path=/mall4cloud_user/**
+            - id: order
+              uri: ${ORDER_URL:http://localhost:9106}
+              predicates:
+                - Path=/mall4cloud_order/**
+            - id: search
+              uri: ${SEARCH_URL:http://localhost:9108}
+              predicates:
+                - Path=/mall4cloud_search/**
+            - id: platform
+              uri: ${PLATFORM_URL:http://localhost:9112}
+              predicates:
+                - Path=/mall4cloud_platform/**
+            - id: payment
+              uri: ${PAYMENT_URL:http://localhost:9113}
+              predicates:
+                - Path=/mall4cloud_payment/**
+            - id: product
+              uri: ${PRODUCT_URL:http://localhost:9114}
+              predicates:
+                - Path=/mall4cloud_product/**
+            - id: biz
+              uri: ${BIZ_URL:http://localhost:9000}
+              predicates:
+                - Path=/mall4cloud_biz/**
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

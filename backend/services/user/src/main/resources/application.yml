@@ -1,0 +1,10 @@
+server:
+  port: ${SERVER_PORT:9105}
+spring:
+  application:
+    name: user-service
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

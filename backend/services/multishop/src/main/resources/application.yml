@@ -1,0 +1,10 @@
+server:
+  port: ${SERVER_PORT:9103}
+spring:
+  application:
+    name: multishop-service
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

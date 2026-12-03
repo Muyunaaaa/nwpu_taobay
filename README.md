@@ -1,33 +1,43 @@
-# 淘贝 -- 购物平台
+<p align="center"><img src="docs/img/taobay-mark.svg" width="76" height="76" alt="淘贝购物袋标识"></p>
+<h1 align="center">淘贝购物平台</h1>
+<p align="center">一个连接消费者、商家与平台运营者的多商家购物平台项目。</p>
+<p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
+<p align="center"><a href="backend/README.md"><img alt="Java and Spring Boot" src="https://img.shields.io/badge/Java-Spring_Boot-24634F"></a> <a href="backend/gateway/README.md"><img alt="Spring Cloud Gateway" src="https://img.shields.io/badge/Spring_Cloud-Gateway-275775"></a> <a href="deploy/README.md"><img alt="Docker Compose" src="https://img.shields.io/badge/Docker-Compose-3C5470"></a></p>
 
-## 技术栈
+**第一次来？** [看产品设计](docs/网上商城系统--软件需求规格说明书.pdf) · [在本机运行](DEVELOPMENT.md#start) · [参与贡献](DEVELOPMENT.md#contribute)
 
-- **服务器操作系统**：推荐使用 Linux（如 CentOS 7.x）。
-- **数据库**：采用 **MySQL 8.0** 及以上版本存储数据，Redis 6.0 +
-- **中间件**：使用 **Nacos** 作为服务注册与配置中心，**Seata** 用于分布式事务管理，**RocketMQ** 实现消息队列通信，**ElasticSearch** 进行商品搜索及数据检索，**MinIO** 用于对象存储。
-- **开发框架**：后端基于 **Spring Cloud** 、**Spring Boot 3**微服务框架开发，前端采用 **Vue.js** 等技术构建用户界面。
+> **当前状态：后端可独立运行，商城尚未上线。** 仓库包含十个业务服务和一个网关，可验证启动、健康检查和请求转发。当前没有面向消费者的商城页面，也不能真实下单或付款。
 
-> **Nacos（服务注册与配置中心）** 两个职责：
->
-> - **服务注册发现**：每个微服务启动后到 Nacos 报到“我在 192.168.1.10:8081”，其他服务要调用它时来 Nacos 问地址。相当于公司的**总机接线员**，服务不用硬编码对方的 IP，扩缩容、换机器都不用改代码。
-> - **配置中心**：把各服务的配置（数据库地址、开关、限流阈值）集中存放，改完可以动态推送到服务，不用重启。相当于**统一的配置公告板**。
->
-> **Seata（分布式事务）** 单体应用里一个事务靠数据库的 `BEGIN/COMMIT` 就能保证“要么全成功、要么全回滚”。但拆成微服务后，“下单”要跨订单服务、库存服务、账户服务三个数据库，本地事务管不了。Seata 就是解决这个问题的：它用 TC（事务协调器）、TM（事务管理器）、RM（资源管理器）三个角色，通过 AT、TCC、Saga、XA 等模式，保证跨服务操作**要么都生效、要么都撤销**。经典的例子：扣了库存但创建订单失败，库存要能自动加回去。
->
-> **RocketMQ（消息队列）** 一个“异步传递消息的邮局”。服务 A 把消息扔进队列就返回，服务 B 慢慢消费。作用有三个：
->
-> - **解耦**：下单后要发短信、加积分、写日志，不必让下单接口同步等所有事情做完；
-> - **削峰填谷**：秒杀时把瞬间巨大流量先堆在队列里，后端按自己的能力慢慢处理；
-> - **可靠事件**：支持事务消息，配合 Seata 或本地消息表实现最终一致性。
->
-> **ElasticSearch（搜索引擎）** 基于 Lucene 的分布式搜索与数据分析引擎，核心是**倒排索引**（词 → 文档列表），所以“按关键词搜商品、按价格/品牌/销量多条件筛选、排序、分词高亮”能做到毫秒级。MySQL 的 `like '%关键词%'` 无法使用索引，数据量大就会全表扫描，所以商品搜索单独交给 ES，MySQL 只负责存准数据。
->
-> **MinIO（对象存储）** 用来存**文件**：商品图片、视频、用户头像、订单附件。它兼容亚马逊 S3 协议，可以私有化部署，支持纠删码，即使部分磁盘损坏也不至于丢数据。为什么不用数据库存图片？因为二进制大文件会拖垮数据库，且不利于 CDN 分发。相当于**自建版阿里云 OSS**。
-<img width="574" height="588" alt="Snipaste_2026-12-04_01-27-03" src="https://github.com/user-attachments/assets/6c252c0e-8d1e-4df3-b85a-0ea2c15398d9" />
+## 谁会使用淘贝？
 
+| 使用者 | 产品设计中的任务 |
+|---|---|
+| 消费者 | 搜索商品、比较规格、加入购物车，并查看订单和付款状态。 |
+| 商家 | 发布商品、维护库存、管理店员，处理本店订单与发货。 |
+| 平台管理员 | 管理入驻店铺、品牌与分类，为后台人员分配角色和权限。 |
 
-Author:
-- Feng Yuyang
-- Zhao WenXuan
-- Sun Na
-- Li Zimeng
+## 一笔交易经过哪些服务？
+
+下面是设计中的购物流程，不是在线演示。网关按请求路径找到对应的服务；购物车属于商品服务，只有确认下单才进入订单服务。
+
+```mermaid
+flowchart LR
+    A["搜索商品 · search"] --> B["加入购物车 · product"]
+    B --> C["确认下单 · order"]
+    C --> D["支付 · payment"]
+```
+
+## 从哪里开始？
+
+| 我想…… | 从这里开始 |
+|---|---|
+| 了解产品功能和页面 | [需求规格](docs/网上商城系统--软件需求规格说明书.pdf) · [概要设计](docs/网上商城系统--概要设计说明书.pdf) |
+| 了解项目结构和技术选型 | [后端工程](backend/README.md) · [服务分工](docs/service-map.md) · [已用和规划中的技术](DEVELOPMENT.md#stack) |
+| 运行、部署或验证项目 | [开发指南](DEVELOPMENT.md) · [本地部署](deploy/README.md) · [测试与验收](tests/README.md) |
+| 反馈问题或贡献代码 | [提交反馈](https://github.com/Muyunaaaa/nwpu_taobay/issues) · [提交第一个 PR](DEVELOPMENT.md#contribute) |
+
+反馈时请说明使用角色、预期结果与实际现象。截图请遮盖账号、地址和支付信息。
+
+## 作者
+
+Feng Yuyang · Zhao WenXuan · Sun Na · Li Zimeng
