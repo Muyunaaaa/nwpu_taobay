@@ -1,11 +1,30 @@
+# 当前docker部署什么？
+1. 所有的jar服务
+2. mysql
 # 本地部署
-
-此 Compose 只运行服务骨架，不启动数据库或注册中心。端口仅绑定本机。先在 backend 执行 `.\mvnw.cmd package`，然后在本目录执行：
-
-```powershell
-docker compose up --build -d product gateway
-curl.exe http://localhost:9114/actuator/health
-docker compose down
+## 对于Windows
+### 安装docker desktop
+如果使用windows系统，需要下载docker desktop
+启动后，需要安装WSL子系统
+输入`docker --version`查看是否同时出现client和server的信息，如果没有出现，请安装对应的wsl
+> https://github.com/microsoft/WSL/releases
+### 启动compose
+注意，要启动docker compose之前，必须在目录下有.env配置文件，为了保证安全性，需要自行创建并配置。
+> 可以使用https://www.lddgo.net/string/randompassword 生成随机密码，密码要求设为不同的、至少 24 位、仅含英文字母和数字的随机密码。
+示例.env:
+```txt
+MYSQL_ROOT_PASSWORD = 你设置的密码
+USER_DB_PASSWORD = 你设置的密码
+AUTH_DB_PASSWORD = 你设置的密码
 ```
+```bash
+docker compose --env-file deploy/.env -f deploy/compose.yaml config --quiet # 配置检查
+docker compose --env-file deploy/.env -f deploy/compose.yaml up -d # 启动全部镜像
+docker compose --env-file deploy/.env -f deploy/compose.yaml ps # 检查运行状态
+docker compose --env-file deploy/.env -f deploy/compose.yaml down # 停止
+```
+## 对于linux
+待补充
 
-省略服务名可启动全部服务；重新发布某一个服务时，先打包该模块，再执行 `docker compose up --build -d --no-deps product`。不要同时在 IDEA 和容器中占用相同宿主机端口。
+# 部署至真实环境
+待补充
