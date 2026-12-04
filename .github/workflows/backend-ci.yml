@@ -34,6 +34,15 @@ jobs:
         working-directory: backend
         run: sh ./mvnw -B -ntp verify
 
+      - name: Generate temporary database passwords for CI
+        shell: bash
+        run: |
+          for key in MYSQL_ROOT_PASSWORD USER_DB_PASSWORD AUTH_DB_PASSWORD; do
+            value="$(openssl rand -hex 16)"
+            echo "::add-mask::$value"
+            echo "$key=$value" >> "$GITHUB_ENV"
+          done
+
       - name: Build and start product and gateway
         id: compose
         working-directory: deploy
