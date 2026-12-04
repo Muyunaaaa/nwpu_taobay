@@ -1,5 +1,23 @@
 name: taobay-local
 services:
+  mysql:
+    image: mysql:8.4
+    ports:
+      - "127.0.0.1:3307:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD}"
+      MYSQL_ROOT_HOST: "localhost"
+      USER_DB_PASSWORD: "${USER_DB_PASSWORD:?Set USER_DB_PASSWORD}"
+      AUTH_DB_PASSWORD: "${AUTH_DB_PASSWORD:?Set AUTH_DB_PASSWORD}"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./mysql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$${AUTH_DB_PASSWORD}\" mysql --protocol=TCP -h 127.0.0.1 -u auth_app -D taobay_auth -e 'SELECT 1'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
   auth:
     build: ../backend/services/auth
     ports:
@@ -55,3 +73,6 @@ services:
       PAYMENT_URL: http://payment:9113
       PRODUCT_URL: http://product:9114
       BIZ_URL: http://biz:9000
+volumes:
+  mysql_data:
+    name: taobay-local_mysql_data_v2

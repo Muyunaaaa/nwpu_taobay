@@ -10,6 +10,19 @@
 - 从 backend 目录单独构建：`.\mvnw.cmd -pl services/auth -am package`。
 - [服务边界与待设计接口](../../../docs/service-map.md)。
 
+## 补充
+
+### 生成验证码
+
+```
+POST /mall4cloud_auth/ua/sms/send
+```
+
+接收手机号和用途 `REGISTER`，生成 6 位验证码，10 分钟有效。
+
+测试使用可读取的假短信发送器；
+
+公开接口不返回验证码。不要复用商户端图形验证码接口。
 
 ## 接口原文对照
 
