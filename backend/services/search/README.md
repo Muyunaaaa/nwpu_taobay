@@ -1,5 +1,7 @@
 # 商品检索（search-service）
 
+**简体中文** | [English](README.en.md)
+
 职责：用户搜索与筛选、管理端的商品检索列表。只提供查询，不修改商品主数据。
 
 设计接口前缀：`/mall4cloud_search`。接口表中的代表路径或路径族：ua/search、m/search/page。这些业务接口尚未实现。

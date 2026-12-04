@@ -3,6 +3,13 @@ server:
 spring:
   application:
     name: user-service
+  datasource:
+    url: ${USER_DB_URL:jdbc:mysql://localhost:3307/taobay_user}
+    username: ${USER_DB_USERNAME:user_app}
+    password: ${USER_DB_PASSWORD}
+  sql:
+    init:
+      mode: never
 management:
   endpoints:
     web:

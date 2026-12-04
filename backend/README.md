@@ -1,5 +1,7 @@
 # 后端开发
 
+**简体中文** | [English](README.en.md)
+
 JDK 17 或 21。IDEA 打开仓库，链接本目录 pom.xml 并重新加载 Maven；Project SDK 和 Maven Runner 使用同一 JDK。构建命令在本目录执行，首次运行需要联网。
 
 ## 先跑商品服务

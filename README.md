@@ -4,9 +4,10 @@
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 <p align="center"><a href="backend/README.md"><img alt="Java and Spring Boot" src="https://img.shields.io/badge/Java-Spring_Boot-24634F"></a> <a href="backend/gateway/README.md"><img alt="Spring Cloud Gateway" src="https://img.shields.io/badge/Spring_Cloud-Gateway-275775"></a> <a href="deploy/README.md"><img alt="Docker Compose" src="https://img.shields.io/badge/Docker-Compose-3C5470"></a></p>
 
-**第一次来？** [看产品设计](docs/网上商城系统--软件需求规格说明书.pdf) · [在本机运行](DEVELOPMENT.md#start) · [参与贡献](DEVELOPMENT.md#contribute)
-
-> **当前状态：后端可独立运行，商城尚未上线。** 仓库包含十个业务服务和一个网关，可验证启动、健康检查和请求转发。当前没有面向消费者的商城页面，也不能真实下单或付款。
+> [!IMPORTANT]
+> **贡献者请先阅读 [DEVELOPMENT.md：开发与贡献指南](DEVELOPMENT.md)。** 无论是改代码、补测试还是更新文档，请先了解分支和 PR 提交流程；
+>
+> 首次运行项目时，指南里也有环境配置、启动和验证命令。
 
 ## 谁会使用淘贝？
 
@@ -32,9 +33,9 @@ flowchart LR
 | 我想…… | 从这里开始 |
 |---|---|
 | 了解产品功能和页面 | [需求规格](docs/网上商城系统--软件需求规格说明书.pdf) · [概要设计](docs/网上商城系统--概要设计说明书.pdf) |
-| 了解项目结构和技术选型 | [后端工程](backend/README.md) · [服务分工](docs/service-map.md) · [已用和规划中的技术](DEVELOPMENT.md#stack) |
-| 运行、部署或验证项目 | [开发指南](DEVELOPMENT.md) · [本地部署](deploy/README.md) · [测试与验收](tests/README.md) |
-| 反馈问题或贡献代码 | [提交反馈](https://github.com/Muyunaaaa/nwpu_taobay/issues) · [提交第一个 PR](DEVELOPMENT.md#contribute) |
+| 了解项目结构和服务分工 | [后端工程](backend/README.md) · [服务分工](docs/service-map.md) |
+| 运行、部署或验证项目 | [开发指南](DEVELOPMENT.md)· [测试与验收](tests/README.md) |
+| 反馈问题或贡献代码 | [提交反馈](https://github.com/Muyunaaaa/nwpu_taobay/issues) · [开发与贡献指南](DEVELOPMENT.md) |
 
 反馈时请说明使用角色、预期结果与实际现象。截图请遮盖账号、地址和支付信息。
 

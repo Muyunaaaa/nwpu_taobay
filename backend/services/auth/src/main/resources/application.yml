@@ -3,6 +3,13 @@ server:
 spring:
   application:
     name: auth-service
+  datasource:
+    url: ${AUTH_DB_URL:jdbc:mysql://localhost:3307/taobay_auth}
+    username: ${AUTH_DB_USERNAME:auth_app}
+    password: ${AUTH_DB_PASSWORD}
+  sql:
+    init:
+      mode: never
 management:
   endpoints:
     web:

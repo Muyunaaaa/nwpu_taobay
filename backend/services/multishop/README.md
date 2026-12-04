@@ -1,5 +1,7 @@
 # 店铺与运营（multishop-service）
 
+**简体中文** | [English](README.en.md)
+
 职责：入驻、店铺信息、店员账号、平台与店铺的热搜及轮播配置。热搜配置不等于商品全文检索。
 
 设计接口前缀：`/mall4cloud_multishop`。接口表中的代表路径或路径族：create、m/shop_user、admin/hot_search。这些业务接口尚未实现。
