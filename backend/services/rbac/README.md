@@ -1,5 +1,7 @@
 # 角色权限（rbac-service）
 
+**简体中文** | [English](README.en.md)
+
 职责：角色、菜单、菜单资源、路由和按钮权限。员工档案和后台账号由各自服务维护。
 
 设计接口前缀：`/mall4cloud_rbac`。接口表中的代表路径或路径族：role、menu/route、menu_permission。这些业务接口尚未实现。

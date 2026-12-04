@@ -1,5 +1,7 @@
 # 平台管理（platform-service）
 
+**简体中文** | [English](README.en.md)
+
 职责：平台后台账号与系统配置。平台页面上的品牌、店铺、角色操作分别归 product、multishop、rbac。
 
 设计接口前缀：`/mall4cloud_platform`。接口表中的代表路径或路径族：sys_user、sys_config。这些业务接口尚未实现。

@@ -1,5 +1,7 @@
 # 身份认证（auth-service）
 
+**简体中文** | [English](README.en.md)
+
 职责：登录、退出、刷新令牌、验证码。不负责角色授权或消费者注册。
 
 设计接口前缀：`/mall4cloud_auth`。接口表中的代表路径或路径族：ua/login、ua/login_out、ua/captcha。这些业务接口尚未实现。

@@ -1,5 +1,7 @@
 # 文件与素材（biz-service）
 
+**简体中文** | [English](README.en.md)
+
 职责：对象存储、素材上传与文件分组。只管文件，不负责商品、头像等业务归属。
 
 设计接口前缀：`/mall4cloud_biz`。接口表中的代表路径或路径族：ua/oss、m/attach_file、m/attach_file_group。这些业务接口尚未实现。

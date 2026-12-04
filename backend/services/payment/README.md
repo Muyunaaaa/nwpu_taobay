@@ -1,5 +1,7 @@
 # 支付（payment-service）
 
+**简体中文** | [English](README.en.md)
+
 职责：发起支付、查询支付结果、接收支付通知。订单状态归 order；退款渠道接口待补充。
 
 设计接口前缀：`/mall4cloud_payment`。接口表中的代表路径或路径族：pay/order、pay/isPay、notice/pay。这些业务接口尚未实现。

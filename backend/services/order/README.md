@@ -1,5 +1,7 @@
 # 订单（order-service）
 
+**简体中文** | [English](README.en.md)
+
 职责：订单确认、提交、查询、取消及确认收货。购物车归 product；商家发货和售后接口待补充。
 
 设计接口前缀：`/mall4cloud_order`。接口表中的代表路径或路径族：a/order/submit、p/myOrder。这些业务接口尚未实现。

@@ -1,5 +1,7 @@
 # 商品与购物车（product-service）
 
+**简体中文** | [English](README.en.md)
+
 职责：商品详情、SPU/SKU、属性、品牌、分类、库存锁定、购物车及金额计算。结算进入确认订单后由 order 负责；商品评价接口待补充。
 
 设计接口前缀：`/mall4cloud_product`。接口表中的代表路径或路径族：a/shop_cart、admin/spu、admin/attr、admin/category。这些业务接口尚未实现。

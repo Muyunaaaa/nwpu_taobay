@@ -11,7 +11,7 @@ services:
       AUTH_DB_PASSWORD: "${AUTH_DB_PASSWORD:?Set AUTH_DB_PASSWORD}"
     volumes:
       - mysql_data:/var/lib/mysql
-      - ./mysql/init:/docker-entrypoint-initdb.d:ro
+      - ../scripts/mysql/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "MYSQL_PWD=\"$${AUTH_DB_PASSWORD}\" mysql --protocol=TCP -h 127.0.0.1 -u auth_app -D taobay_auth -e 'SELECT 1'"]
       interval: 5s
@@ -20,6 +20,12 @@ services:
       start_period: 30s
   auth:
     build: ../backend/services/auth
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      AUTH_DB_URL: jdbc:mysql://mysql:3306/taobay_auth
+      AUTH_DB_PASSWORD: "${AUTH_DB_PASSWORD:?Set AUTH_DB_PASSWORD}"
     ports:
       - "127.0.0.1:9101:9101"
   rbac:

@@ -1,5 +1,7 @@
 # 消费者（user-service）
 
+**简体中文** | [English](README.en.md)
+
 职责：注册、个人资料、地区和收货地址。登录由 auth 提供；积分接口待补充设计。
 
 设计接口前缀：`/mall4cloud_user`。接口表中的代表路径或路径族：ua/user/register、user_addr、area/list。这些业务接口尚未实现。

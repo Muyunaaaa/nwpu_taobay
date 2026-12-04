@@ -1,4 +1,6 @@
 # 当前docker部署什么？
+
+**简体中文** | [English](README.en.md)
 1. 所有的jar服务
 2. mysql
 # 本地部署
