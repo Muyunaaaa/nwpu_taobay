@@ -36,7 +36,7 @@ Configure `AUTH_URL`, `LEAF_URL`, `LEAF_MEMBER_KEY` and a `REGISTRATION_SERVICE_
 
 Code consumption and MySQL insertion are not a distributed transaction. If Leaf or MySQL fails after consumption, the code stays consumed and the user must request another. Used codes are never restored for retries. Phone uniqueness is checked before auth and enforced again by the database. HTTP methods, DTOs, error statuses, channel inference and retry behavior are supplemental implementation contracts, not details specified by the PDFs. The full flow follows requirements §3.3.15 while retaining the simplified design screen's original text for comparison.
 
-`RegistrationTests` uses real MySQL and HTTP test doubles for Feign contracts, large Leaf IDs, initial membership information, validation order, duplicates and dependency failures. A real SMS provider, Leaf deployment, frontend login navigation and login behavior remain to be integrated. Existing Compose does not yet orchestrate Redis/Leaf or these business environment variables and does not provide a deployable complete registration flow. The container database fix is tracked separately in PR #8.
+`RegistrationTests` uses real MySQL and HTTP test doubles for Feign contracts, large Leaf IDs, initial membership information, validation order, duplicates and dependency failures. A real SMS provider, Leaf deployment, frontend login navigation and login behavior remain to be integrated. The [optional registration deployment](../../../deploy/README.en.md) supplies Redis/Leaf and service environment variables. The complete flow remains unavailable until the SMS provider and frontend are integrated. The base container database fix is tracked separately in PR #8.
 
 ## Interface design records
 

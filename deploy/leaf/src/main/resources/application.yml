@@ -1,0 +1,16 @@
+server:
+  port: ${SERVER_PORT:9115}
+spring:
+  application:
+    name: leaf-service
+  datasource:
+    url: ${LEAF_DB_URL:jdbc:mysql://localhost:3307/taobay_leaf}
+    username: leaf_app
+    password: ${LEAF_DB_PASSWORD}
+leaf:
+  member-key: ${LEAF_MEMBER_KEY:member}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
