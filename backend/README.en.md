@@ -19,6 +19,8 @@ To test and package everything, run `.\mvnw.cmd package`. On Linux or macOS use 
 
 Production classes live under src/main/java/com/nwpu/taobay, beneath the application root package. src/main/resources/application.yml holds the service name, port and local settings. HTTP health tests live in src/test/java and start the application on a random port.
 
+Auth and user have MySQL configuration and require database passwords and a reachable database at runtime. Their tests each start a temporary MySQL 8.4 instance through Testcontainers, requiring a working Docker-compatible container runtime without loading deploy/.env. Existing tests in the other modules do not require a database. See the [test guide](../tests/README.en.md).
+
 ## Gateway
 
 GatewayApplication listens on port 8080 and forwards ten path prefixes unchanged. Override product’s destination with PRODUCT_URL. The gateway health endpoint reports its own state, not the health of all downstream services. Unimplemented routes can return 404. Do not expose the local gateway publicly without production authentication.

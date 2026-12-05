@@ -30,4 +30,4 @@ The requirements specification (§3.3–3.5) groups work by user role; the syste
 - Shipping (§3.4.7): order should own fulfillment and tracking. Confirming receipt does not cover merchant dispatch.
 - Coupons and flash discounts (§3.2): ownership remains undecided; no separate marketing service has been specified.
 
-Health checks and static gateway routing do not establish that the business APIs, authentication, messaging or service discovery are implemented.
+Health checks and static gateway routing are implemented. Auth and user have MySQL, JDBC, Flyway and Testcontainers database test configuration, but no business schema migrations. Business APIs, authentication, messaging and service discovery remain unimplemented.
