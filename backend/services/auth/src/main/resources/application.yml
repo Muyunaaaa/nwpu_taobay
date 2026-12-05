@@ -15,3 +15,11 @@ management:
     web:
       exposure:
         include: health
+registration:
+  biz-url: ${BIZ_URL:http://localhost:9000}
+  service-token: ${REGISTRATION_SERVICE_TOKEN:}
+  code-secret: ${REGISTRATION_CODE_SECRET:}
+spring.cloud.openfeign.client.config.default:
+  connectTimeout: 2000
+  readTimeout: 3000
+  loggerLevel: none
