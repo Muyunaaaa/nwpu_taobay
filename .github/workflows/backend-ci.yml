@@ -37,7 +37,7 @@ jobs:
       - name: Generate temporary database passwords for CI
         shell: bash
         run: |
-          for key in MYSQL_ROOT_PASSWORD USER_DB_PASSWORD AUTH_DB_PASSWORD; do
+          for key in MYSQL_ROOT_PASSWORD USER_DB_PASSWORD AUTH_DB_PASSWORD LEAF_DB_PASSWORD REGISTRATION_SERVICE_TOKEN REGISTRATION_CODE_SECRET; do
             value="$(openssl rand -hex 16)"
             echo "::add-mask::$value"
             echo "$key=$value" >> "$GITHUB_ENV"
@@ -68,12 +68,29 @@ jobs:
             fi
           done
 
+      - name: Build and start registration infrastructure
+        id: registration
+        working-directory: deploy
+        run: |
+          docker compose -f compose.yaml -f compose.registration.yaml config -q
+          docker compose -f compose.yaml -f compose.registration.yaml up --build -d mysql redis leaf auth user biz
+
+      - name: Verify Leaf allocation, restart and registration boundaries
+        shell: bash
+        run: |
+          python3 tests/registration-infrastructure.py --state-file "$RUNNER_TEMP/leaf-max-id"
+          docker compose -f deploy/compose.yaml -f deploy/compose.registration.yaml exec -T redis redis-cli SET taobay:ci:persistence-marker persisted EX 600
+          docker compose -f deploy/compose.yaml -f deploy/compose.registration.yaml restart leaf redis
+          python3 tests/registration-infrastructure.py --state-file "$RUNNER_TEMP/leaf-max-id" --after-restart
+          test "$(docker compose -f deploy/compose.yaml -f deploy/compose.registration.yaml exec -T redis redis-cli --raw GET taobay:ci:persistence-marker)" = persisted
+          docker compose -f deploy/compose.yaml -f deploy/compose.registration.yaml exec -T redis redis-cli DEL taobay:ci:persistence-marker
+
       - name: Collect container diagnostics
         if: failure() && steps.compose.outcome != 'skipped'
         working-directory: deploy
         run: |
-          docker compose ps -a > compose-ci.log
-          docker compose logs --no-color >> compose-ci.log
+          docker compose -f compose.yaml -f compose.registration.yaml ps -a > compose-ci.log
+          docker compose -f compose.yaml -f compose.registration.yaml logs --no-color >> compose-ci.log
           cat compose-ci.log
 
       - name: Upload failure reports
@@ -91,4 +108,4 @@ jobs:
       - name: Stop containers
         if: always() && steps.compose.outcome != 'skipped'
         working-directory: deploy
-        run: docker compose down --remove-orphans
+        run: docker compose -f compose.yaml -f compose.registration.yaml down --remove-orphans

@@ -1,0 +1,77 @@
+# Optional registration dependencies. Apply after compose.yaml; the default stack stays unchanged.
+services:
+  mysql:
+    environment:
+      LEAF_DB_PASSWORD: "${LEAF_DB_PASSWORD:?Set LEAF_DB_PASSWORD}"
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "always"]
+    volumes:
+      - registration_redis:/data
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  leaf:
+    build: ./leaf
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      LEAF_DB_URL: jdbc:mysql://mysql:3306/taobay_leaf
+      LEAF_DB_PASSWORD: "${LEAF_DB_PASSWORD:?Set LEAF_DB_PASSWORD}"
+    ports:
+      - "127.0.0.1:9115:9115"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:9115/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+  auth:
+    depends_on:
+      redis:
+        condition: service_healthy
+      biz:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:9101/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+    environment:
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      BIZ_URL: http://biz:9000
+      REGISTRATION_SERVICE_TOKEN: "${REGISTRATION_SERVICE_TOKEN:?Set REGISTRATION_SERVICE_TOKEN}"
+      REGISTRATION_CODE_SECRET: "${REGISTRATION_CODE_SECRET:?Set REGISTRATION_CODE_SECRET}"
+  user:
+    depends_on:
+      mysql:
+        condition: service_healthy
+      auth:
+        condition: service_healthy
+      leaf:
+        condition: service_healthy
+    environment:
+      USER_DB_URL: jdbc:mysql://mysql:3306/taobay_user
+      USER_DB_PASSWORD: "${USER_DB_PASSWORD:?Set USER_DB_PASSWORD}"
+      AUTH_URL: http://auth:9101
+      LEAF_URL: http://leaf:9115
+      LEAF_MEMBER_KEY: member
+      REGISTRATION_SERVICE_TOKEN: "${REGISTRATION_SERVICE_TOKEN:?Set REGISTRATION_SERVICE_TOKEN}"
+  biz:
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:9000/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+    environment:
+      REGISTRATION_SERVICE_TOKEN: "${REGISTRATION_SERVICE_TOKEN:?Set REGISTRATION_SERVICE_TOKEN}"
+volumes:
+  registration_redis:
