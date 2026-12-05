@@ -14,6 +14,16 @@ Registration, personal profiles, regions and shipping addresses. Login belongs t
 
 User owns the member account and password hash. Auth handles verification codes, login and token issuance. At login, auth calls a service-only credential check on user and receives a member ID and verification result; it does not read user tables. During registration, user asks auth to verify and consume a code bound to the phone number and registration purpose.
 
+### Implemented account persistence (translation of the Chinese README)
+
+Flyway migration `V1__create_member_account.sql` creates the member account table with a member ID, unique phone number, BCrypt password hash, registration channel, enabled status and creation timestamp. A database constraint enforces phone uniqueness, including concurrent creation conflicts.
+
+The internal `MemberAccounts` component creates accounts and checks passwords, returning member IDs without exposing hashes. Creation validates phone numbers and password rules; disabled accounts cannot pass password checks. Callers must validate the SMS code and agreement acceptance before creating an account.
+
+Registration and credential-check HTTP endpoints are not yet implemented. Code consumption, login failure lockouts, tokens and initial membership level/points will be implemented in subsequent business flows.
+
+`MemberAccountsTests` uses real MySQL to verify migrations, password hashes, independent salts, account status and concurrent phone uniqueness with the existing Testcontainers configuration.
+
 ## Interface design records
 
 These are design entries, not claims of implementation. The specifications do not consistently declare HTTP methods. Addresses below preserve source spelling, ports and duplicate slashes. Identical paths can represent different operations. Source links open the original Chinese PDF pages.
