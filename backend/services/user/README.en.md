@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-Registration, personal profiles, regions and shipping addresses. Login belongs to auth; points interfaces need further design.
+Registration, personal profiles, regions and shipping addresses. Registration and the own-member basic profile endpoint are implemented; address and region handlers remain pending. Login belongs to auth; points interfaces need further design.
 
 - Entry point in IDEA: `com.nwpu.taobay.user.UserApplication`.
 - Default port: 9105 (override with SERVER_PORT).
@@ -41,6 +41,26 @@ Code consumption and MySQL insertion are not a distributed transaction. If Leaf 
 ### Internal login credentials (translation of the Chinese README)
 
 `POST /internal/member-credentials/verify` is for auth only and requires `X-Login-Service-Token` matching an independent `LOGIN_SERVICE_TOKEN` of at least 32 characters. It verifies BCrypt and active status, returning `VALID`/`INVALID`/`UNREGISTERED` with the active member ID, level and points, never the hash. The gateway does not route this internal path. Auth owns locking, sessions and auditing. See [auth contracts](../auth/README.en.md).
+
+### Shopper authentication and own member profile (translation of the Chinese README)
+
+Based on [the member-detail interface in design §4.1.1 (page 90)](../../../docs/网上商城系统--概要设计说明书.pdf#page=90), service calls in §5.2 and [token/data-access boundaries in §7 (page 116)](../../../docs/网上商城系统--概要设计说明书.pdf#page=116), user uses Spring Security and Feign to verify sessions with auth. Every request rechecks the token and current local account status without caching results, reading auth tables or directly accessing its Redis.
+
+`GET /mall4cloud_user/a/user/ma/user_detail_info` requires `Authorization: Bearer <token>`. It returns only the caller's `memberId`, `phone`, `membershipLevel`, `points`, `createdAt` (ISO 8601 UTC). IDs and points are strings. Identity comes from the verified session; external `X-Member-Id`/`X-User-Id` headers are ignored. No query parameters are accepted: selectors such as `memberId` or `userId` return 400. The database query restricts rows to the verified member ID and `ACTIVE` status, returns current data and never returns password hashes. Responses disable caching.
+
+The original table spells the path `/mall4cloud_user/a/user//ma/user_detail_info`; that spelling is preserved in the source records below. The implementation uses the normalized single-slash path above without relaxing Spring Security's path firewall. HTTP method and response fields are supplemental implementation contracts. The current schema has no avatar, nickname or entitlement model, so this endpoint exposes existing basic member data only. Profile editing and the complete personal center remain pending.
+
+| Path | Current access rule |
+|---|---|
+| `GET /actuator/health`, `POST /mall4cloud_user/ua/user/register` | No login required; registration retains its validation, agreement and code checks |
+| `GET /mall4cloud_user/area/list`, `GET /mall4cloud_user/area/list_by_pid` | Reserved public paths; business handlers remain unimplemented and return 404 |
+| `POST /internal/member-credentials/verify` | Existing service-secret check; never routed by the gateway |
+| `/mall4cloud_user/a/**`, `/mall4cloud_user/user_addr` and descendants | Require a verified shopper session; only the own-profile endpoint above is implemented here |
+| All other paths, including merchant `/m/**` and platform `/p/**` | Denied by default; shopper tokens confer no merchant/platform permissions |
+
+Missing, forged, expired, rotated or logged-out tokens return 401, as do disabled or deleted accounts. Valid shoppers accessing unauthorized paths receive 403. Auth, Redis, service-authentication configuration or member-database failures return 503 without bypassing validation. `AUTH_URL` defaults to `http://localhost:9101`. `LOGIN_SERVICE_TOKEN` reuses the existing independent auth/user login secret of at least 32 characters. Feign uses 2/3-second connect/read timeouts without retries or request-body logging. Direct user requests enforce the same rules; the gateway continues to route requests.
+
+This increment establishes ownership for shopper self data, not complete RBAC, button permissions or authorization across other services. Address handlers remain pending and must verify each address against the authenticated member ID when implemented. `MemberAuthorizationTests` uses real MySQL and an auth HTTP fixture for two-member isolation, identity-header forgery, disabled/deleted accounts, default denial and dependency failures. See [project tests](../../../tests/README.en.md) for real auth/user/gateway verification.
 
 ## Interface design records
 
