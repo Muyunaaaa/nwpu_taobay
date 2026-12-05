@@ -1,11 +1,9 @@
 package com.nwpu.taobay.user.account;
 
 import java.nio.charset.StandardCharsets;
-import java.sql.Statement;
 import java.util.List;
 import java.util.OptionalLong;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -21,7 +19,10 @@ public class MemberAccounts {
         this.jdbc = jdbc;
     }
 
-    public long create(String phone, String password, String registrationChannel) {
+    public void create(long memberId, String phone, String password, String registrationChannel) {
+        if (memberId <= 0) {
+            throw new IllegalArgumentException("A positive member ID from the ID service is required");
+        }
         if (phone == null || !phone.matches("1[3-9][0-9]{9}")) {
             throw new IllegalArgumentException("A valid mainland China mobile number is required");
         }
@@ -32,22 +33,10 @@ public class MemberAccounts {
         }
 
         String hash = passwords.encode(password);
-        var key = new GeneratedKeyHolder();
-        jdbc.update(connection -> {
-            var statement = connection.prepareStatement("""
-                    INSERT INTO member_account (phone, password_hash, registration_channel)
-                    VALUES (?, ?, ?)
-                    """, Statement.RETURN_GENERATED_KEYS);
-            statement.setString(1, phone);
-            statement.setString(2, hash);
-            statement.setString(3, registrationChannel);
-            return statement;
-        }, key);
-        Number id = key.getKey();
-        if (id == null) {
-            throw new IllegalStateException("Database did not return the new member ID");
-        }
-        return id.longValue();
+        jdbc.update("""
+                INSERT INTO member_account (id, phone, password_hash, registration_channel)
+                VALUES (?, ?, ?, ?)
+                """, memberId, phone, hash, registrationChannel);
     }
 
     /** Returns only a member ID, never the stored hash. Login throttling belongs to auth. */
@@ -74,8 +63,7 @@ public class MemberAccounts {
             throw new IllegalArgumentException("Password must contain 6 to 20 characters");
         }
         int types = 0;
-        if (password.chars().anyMatch(Character::isLowerCase)) types++;
-        if (password.chars().anyMatch(Character::isUpperCase)) types++;
+        if (password.chars().anyMatch(Character::isLetter)) types++;
         if (password.chars().anyMatch(Character::isDigit)) types++;
         if (password.chars().anyMatch(c -> !Character.isLetterOrDigit(c)
                 && !Character.isWhitespace(c))) types++;

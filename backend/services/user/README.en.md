@@ -16,11 +16,13 @@ User owns the member account and password hash. Auth handles verification codes,
 
 ### Implemented account persistence (translation of the Chinese README)
 
-Flyway migration `V1__create_member_account.sql` creates the member account table with a member ID, unique phone number, BCrypt password hash, registration channel, enabled status and creation timestamp. A database constraint enforces phone uniqueness, including concurrent creation conflicts.
+The basis is [requirements §3.3.15 (PDF pages 40–41)](../../../docs/网上商城系统--软件需求规格说明书.pdf#page=40) for registration rules, [design §7 (PDF page 116)](../../../docs/网上商城系统--概要设计说明书.pdf#page=116) for BCrypt and [design §5.4.2 (PDF page 110)](../../../docs/网上商城系统--概要设计说明书.pdf#page=110) for the Leaf ID service. Table names, field types and internal Java methods are implementation details, not API contracts defined by the PDFs.
 
-The internal `MemberAccounts` component creates accounts and checks passwords, returning member IDs without exposing hashes. Creation validates phone numbers and password rules; disabled accounts cannot pass password checks. Callers must validate the SMS code and agreement acceptance before creating an account.
+Flyway migrations create the member account table with a member ID, unique phone number, BCrypt password hash, registration channel, enabled status and creation timestamp. Membership starts at ordinary (`ORDINARY`) with zero points. A database constraint enforces phone uniqueness, including concurrent creation conflicts. `V2` preserves the published `V1` migration, adds initial membership information and removes auto-increment IDs, allowing development databases that already applied `V1` to upgrade.
 
-Registration and credential-check HTTP endpoints are not yet implemented. Code consumption, login failure lockouts, tokens and initial membership level/points will be implemented in subsequent business flows.
+The internal `MemberAccounts` component creates accounts and checks passwords. Callers supply unique member IDs; the database does not generate IDs. The registration flow must later integrate the specified Leaf service. Password checks return member IDs without exposing hashes. Passwords must contain 6–20 characters and at least two categories among letters (both cases counted together), digits and symbols. Disabled accounts cannot pass password checks. Callers must validate the SMS code, password confirmation and agreement acceptance before creating an account.
+
+Registration and credential-check HTTP endpoints are not yet implemented. Leaf calls, code consumption, login failure lockouts and tokens remain for subsequent business flows. Where the registration screen description differs from the requirements, current data validation follows requirements §3.3.15. The complete flow still requires verification of all three application interactions and interservice contracts.
 
 `MemberAccountsTests` uses real MySQL to verify migrations, password hashes, independent salts, account status and concurrent phone uniqueness with the existing Testcontainers configuration.
 
