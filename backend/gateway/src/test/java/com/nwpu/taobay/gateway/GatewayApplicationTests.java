@@ -12,6 +12,14 @@ class GatewayApplicationTests {
     @Autowired TestRestTemplate http;
 
     @Test
+    void doesNotRoutePrivateRegistrationEndpoints() {
+        for (String path : new String[]{"/internal/registration-codes/consume", "/internal/sms/registration"}) {
+            var response = http.postForEntity(path, java.util.Map.of(), String.class);
+            assertThat(response.getStatusCode().value()).isEqualTo(404);
+        }
+    }
+
+    @Test
     void reportsHealthy() {
         var response = http.getForEntity("/actuator/health", String.class);
         assertThat(response.getStatusCode().value()).isEqualTo(200);

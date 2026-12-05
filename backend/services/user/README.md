@@ -4,7 +4,7 @@
 
 职责：注册、个人资料、地区和收货地址。登录由 auth 提供；积分接口待补充设计。
 
-设计接口前缀：`/mall4cloud_user`。接口表中的代表路径或路径族：ua/user/register、user_addr、area/list。这些业务接口尚未实现。
+设计接口前缀：`/mall4cloud_user`。接口表中的代表路径或路径族：ua/user/register、user_addr、area/list。已实现注册后端接口；地址、地区等业务接口尚未实现。
 
 - IDEA 入口：`com.nwpu.taobay.user.UserApplication`。
 - 默认端口：9105；可通过 `SERVER_PORT` 修改。
@@ -28,11 +28,23 @@
 
 Flyway 迁移创建会员账号表，保存会员 ID、唯一手机号、BCrypt 密码哈希、注册渠道、启用状态与创建时间，并将会员等级初始化为“普通会员”（`ORDINARY`）、积分初始化为 0。手机号唯一性由数据库约束保证，支持并发创建冲突检测。`V2` 在保留已推送 `V1` 的基础上补齐初始会员信息并移除自增 ID，兼容已应用 `V1` 的开发数据库。
 
-内部组件 `MemberAccounts` 提供账号创建和密码校验；创建时由调用方传入唯一会员 ID，数据库不自行生成 ID，后续注册流程需接入设计指定的 Leaf。密码校验只返回会员 ID，不对外返回密码哈希。密码限制为 6–20 位，并包含字母（大小写合为一类）、数字、特殊符号中的至少两类；禁用账号不能通过密码校验。调用方必须先完成短信验证码、确认密码及协议校验，再调用创建方法。
+内部组件 `MemberAccounts` 提供账号创建和密码校验；创建时由调用方传入唯一会员 ID，数据库不自行生成 ID，注册流程通过 Feign 接入设计指定的 Leaf。密码校验只返回会员 ID，不对外返回密码哈希。密码限制为 6–20 位，并包含字母（大小写合为一类）、数字、特殊符号中的至少两类；禁用账号不能通过密码校验。调用方必须先完成短信验证码、确认密码及协议校验，再调用创建方法。
 
-这部分尚未提供注册或凭据校验 HTTP 接口；Leaf 调用、验证码消费、登录失败锁定和令牌将在后续业务流程中实现。需求与设计的注册页面描述不一致时，当前数据校验依据需求 §3.3.15；上线完整流程前仍需核对三端交互与服务间契约。
+注册 HTTP 接口、Leaf 调用和验证码消费见下文；凭据校验 HTTP 接口、登录失败锁定和令牌尚未实现。需求与设计的注册页面描述不一致时，当前数据校验依据需求 §3.3.15。
 
 `MemberAccountsTests` 使用真实 MySQL 验证迁移、密码哈希、独立盐值、账号状态和并发手机号唯一性，沿用现有 Testcontainers 配置。
+
+### 注册接口与外部依赖
+
+`POST /mall4cloud_user/ua/user/register` 接收 `phone`、`password`、`confirmPassword`、`code`、`agreementsAccepted`。最后一个字段表示同时同意《用户注册协议》《隐私政策》《会员服务条款》。所有格式、确认密码、协议及手机号重复检查通过后，才通过 Feign 调用 auth 消费 `REGISTER` 验证码；随后调用 Leaf 号段接口并保存账号。密码还须与账号不同。注册渠道由服务根据 User-Agent 推断为 `MOBILE` 或 `WEB`，不是客户端指定的业务字段，也不用于授权。
+
+成功返回 **201**，例如 `{"memberId":"9007199254740993","nextAction":"LOGIN"}`。ID 使用字符串以避免前端数值精度丢失；不返回密码、验证码或登录令牌。客户端应按需求跳转登录页。校验失败为 400，已注册手机号为 409，数据库或依赖故障为 503；错误响应为 Problem Detail。数据库唯一约束继续处理并发注册冲突。
+
+配置 `AUTH_URL`、`LEAF_URL`、`LEAF_MEMBER_KEY` 和至少 32 字符的 `REGISTRATION_SERVICE_TOKEN`（与 auth、biz 一致）。Leaf 客户端采用[美团 Leaf 原生接口](https://github.com/Meituan-Dianping/Leaf/blob/master/leaf-server/src/main/java/com/sankuai/inf/leaf/server/controller/LeafController.java) `GET /api/segment/get/{key}`，仅接受正整数 ID。需部署真实 Leaf、配置对应号段；没有本地随机 ID 或自增回退。Feign 连接/读取超时为 2/3 秒，不自动重试或记录请求。
+
+验证码消费与 MySQL 写入不构成分布式事务。消费成功后若 Leaf 或数据库失败，验证码保持已消费，用户须重新获取；不能为了重试恢复已用验证码。重复手机号在调用 auth 前检查，并在写入时再次由唯一约束保证。HTTP 方法、DTO、错误码、渠道推断、失败重试策略属于补充实现契约，并非原文已定义；完整流程按需求 §3.3.15，保留概要设计中简化注册界面的原文对照。
+
+`RegistrationTests` 使用真实 MySQL 和 HTTP 测试替身验证 Feign 契约、Leaf 大整数、初始化会员资料、输入校验顺序、手机号冲突及依赖失败。真实短信供应商、Leaf 部署、前端登录跳转及登录业务仍需后续接入。现有 Compose 尚未编排 Redis/Leaf 和这些业务环境变量，不能据此声称完整注册已可部署；容器数据库配置修复单独由 PR #8 跟踪。
 
 ## 接口原文对照
 

@@ -23,10 +23,7 @@ public class MemberAccounts {
         if (memberId <= 0) {
             throw new IllegalArgumentException("A positive member ID from the ID service is required");
         }
-        if (phone == null || !phone.matches("1[3-9][0-9]{9}")) {
-            throw new IllegalArgumentException("A valid mainland China mobile number is required");
-        }
-        validatePassword(password);
+        validateRegistration(phone, password);
         if (registrationChannel == null || registrationChannel.isBlank()
                 || registrationChannel.length() > 32) {
             throw new IllegalArgumentException("Registration channel must contain 1 to 32 characters");
@@ -56,6 +53,21 @@ public class MemberAccounts {
             return OptionalLong.empty();
         }
         return matches.get(0);
+    }
+
+    public boolean exists(String phone) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM member_account WHERE phone = ?)", Boolean.class, phone));
+    }
+
+    public static void validateRegistration(String phone, String password) {
+        if (phone == null || !phone.matches("1[3-9][0-9]{9}")) {
+            throw new IllegalArgumentException("A valid mainland China mobile number is required");
+        }
+        if (phone.equals(password)) {
+            throw new IllegalArgumentException("Password must differ from the account");
+        }
+        validatePassword(password);
     }
 
     private static void validatePassword(String password) {
