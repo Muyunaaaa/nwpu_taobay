@@ -12,4 +12,6 @@
 
 在隔离的注册测试栈中，可设置 `REGISTRATION_SERVICE_TOKEN` 后执行 `python3 tests/registration-infrastructure.py --state-file <临时路径>`；重启 Leaf 后，用同一路径增加 `--after-restart` 再执行。端口不同时用 `--leaf-url`、`--auth-url`、`--user-url`、`--biz-url` 指定地址。部署及已有数据库初始化步骤见[部署说明](../deploy/README.md)。
 
-密码登录还由 `LoginFlowTests`（真实 MySQL/Redis，凭据 HTTP 测试服务）和 `CredentialEndpointTests`（真实 BCrypt）验证。CI 额外运行 `member-login.py`，在临时栈通过 Leaf 分配测试 ID、插入公开测试密码的 BCrypt 账号，跨真实 auth/user 校验登录、会员快照、审计、五次错误锁定、刷新和退出，最后删除该账号与审计；随后停止 Redis，确认会话校验在存储故障时返回 503。此脚本仅用于一次性测试栈，不可对共享开发库或生产库运行；短信注册仍未完成。运行示例：`python3 tests/member-login.py --mysql-container <临时 MySQL 容器 ID>`，Podman 可增加 `--engine podman`，其他端口使用 `--auth-url`、`--user-url`、`--leaf-url`。Redis 锁定数据随临时栈销毁。
+密码登录还由 `LoginFlowTests`（真实 MySQL/Redis，凭据 HTTP 测试服务）和 `CredentialEndpointTests`（真实 BCrypt）验证。CI 额外运行 `member-login.py`，在临时栈通过 Leaf 分配测试 ID、插入两个使用公开测试密码的 BCrypt 账号，跨真实 auth/user 校验登录、会员快照、审计、五次错误锁定、刷新和退出，最后删除测试账号与审计；随后停止 Redis，确认 auth、直连 user 和经网关的会员校验在存储故障时返回 503。此脚本仅用于一次性测试栈，不可对共享开发库或生产库运行；短信注册仍未完成。运行示例：`python3 tests/member-login.py --mysql-container <临时 MySQL 容器 ID>`，Podman 可增加 `--engine podman`，其他端口使用 `--auth-url`、`--user-url`、`--leaf-url`、`--gateway-url`。Redis 锁定数据随临时栈销毁。
+
+会员授权由 `MemberAuthorizationTests` 验证本人数据隔离、外部身份头不可信、拒绝账号选择器、账号禁用/删除、未注册路径拒绝及依赖故障。auth 的内部会话校验测试使用真实 Redis 验证刷新、过期与退出立即失效。`member-login.py` 通过真实 auth/user/Leaf/网关验证两名会员只能读取本人资料、消费者不能访问商户接口、会员数据更新即时可见，以及刷新/退出后旧令牌被直连和网关访问共同拒绝。默认需要网关 8080；可用 `--gateway-url` 改端口。地址和完整 RBAC 仍待实现，不能据此宣称全部业务完成授权。
