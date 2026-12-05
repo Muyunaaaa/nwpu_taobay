@@ -24,3 +24,5 @@ spring.cloud.openfeign.client.config.default:
   connectTimeout: 2000
   readTimeout: 3000
   loggerLevel: none
+login:
+  service-token: ${LOGIN_SERVICE_TOKEN:}

@@ -4,7 +4,7 @@
 
 职责：登录、退出、刷新令牌、验证码。不负责角色授权或消费者注册。
 
-设计接口前缀：`/mall4cloud_auth`。接口表中的代表路径或路径族：ua/login、ua/login_out、ua/captcha。登录、退出、刷新令牌与图形验证码尚未实现；短信注册验证码见下文。
+设计接口前缀：`/mall4cloud_auth`。接口表中的代表路径或路径族：ua/login、ua/login_out、ua/captcha。消费者密码登录、退出和刷新令牌已实现，见下文；商户/平台登录、图形验证码仍待实现。
 
 - IDEA 入口：`com.nwpu.taobay.auth.AuthApplication`。
 - 默认端口：9101；可通过 `SERVER_PORT` 修改。
@@ -26,7 +26,28 @@
 
 启动需配置 Redis 的 `SPRING_DATA_REDIS_HOST`、`SPRING_DATA_REDIS_PORT`（以及部署所需密码/TLS）、`BIZ_URL`、`REGISTRATION_SERVICE_TOKEN` 和独立的 `REGISTRATION_CODE_SECRET`。两个密钥至少 32 字符，不提交到 Git。服务间使用私网/TLS，不应向客户端分发密钥。Feign 超时为连接 2 秒、读取 3 秒，关闭请求日志，不自动重试。未配置密钥时验证码业务返回 503；Redis 不可用时健康检查也会失败。
 
-`RegistrationCodesTests` 使用真实 Redis，覆盖过期、用途/手机号绑定、限流、错误次数、并发单次消费和短信故障；仅测试替换短信发送器。默认通过 Testcontainers 启动 Redis；受限环境可提供 `TAOBAY_TEST_REDIS_HOST/PORT` 指向专用测试实例。登录、锁定及令牌仍未实现。
+`RegistrationCodesTests` 使用真实 Redis，覆盖过期、用途/手机号绑定、限流、错误次数、并发单次消费和短信故障；仅测试替换短信发送器。默认通过 Testcontainers 启动 Redis；受限环境可提供 `TAOBAY_TEST_REDIS_HOST/PORT` 指向专用测试实例。密码登录的测试见下文。
+
+### 已实现的消费者密码登录
+
+依据[需求 §3.3.16（第 42 页起）](../../../docs/网上商城系统--软件需求规格说明书.pdf#page=42)、[设计 §3.3.15 的账号密码备选入口（第 53–54 页）](../../../docs/网上商城系统--概要设计说明书.pdf#page=53)、接口表 §4.1.1 和安全设计 §7。auth 通过 Feign 调用 user 的内部凭据校验，不读取会员库；user 使用 BCrypt 验证，返回有效会员的 ID、等级与积分快照。
+
+| 方法与路径 | 请求/结果 |
+|---|---|
+| `POST /mall4cloud_auth/ua/login` | `{"phone":"13800000000","password":"Example123!"}`；成功 200，返回 `accessToken`、`tokenType: "Bearer"`、`expiresIn`（秒）及 `session` |
+| `GET /mall4cloud_auth/a/session` | 携带 `Authorization: Bearer <token>`；返回当前会话快照 |
+| `POST /mall4cloud_auth/ua/token/refresh` | 携带当前 Bearer；返回新令牌，旧令牌立即失效 |
+| `POST /mall4cloud_auth/ua/login_out` | 携带当前 Bearer；撤销该会话，返回 204 |
+
+`session` 包含 `member: {memberId, membershipLevel, points}`、`loginTime`（Unix 秒）和 `channel`（由 User-Agent 判断 `MOBILE`/`WEB`）。ID 和积分以字符串返回。输入错误 400、密码错误或未注册 401（未注册有明确提示）、第五次连续错误及锁定期间 423、同一手机号正在校验时 429、依赖故障 503。成功密码校验清除连续错误；服务故障不累计错误。第五次错误起锁定 900 秒，期间正确密码也拒绝。这里遵循需求书的“连续 5 次错误锁定 15 分钟”；设计 §7 的“10 分钟内 5 次”示例不额外引入统计窗口。
+
+PDF 未限定令牌格式与有效期。当前补充契约采用 Redis 随机会话令牌，单次有效 15 分钟，刷新最多延续至首次登录后 24 小时。Redis 只存令牌 SHA-256 摘要与会话信息；Lua 原子刷新确保并发刷新只有一个成功。Spring Security 校验上述受保护接口，响应禁止缓存。当前并未为其他业务服务接入授权，也未实现权益状态模型、前端按来源跳转、短信登录及协议勾选页面；这不代表整个登录场景验收完成。
+
+auth 数据库新增 Flyway `V1__create_member_login_audit.sql`。凭据通过后先写入时间、连接来源 IP、设备和渠道审计，再签发令牌；审计失败不签发。MySQL 与 Redis 无跨库事务，若后续令牌存储失败，审计仍保留为一次凭据验证记录。IP 取连接对端，不信任任意 `X-Forwarded-For`；经网关时记录网关地址，真实客户端 IP 的可信代理链配置仍待完成。
+
+新增独立 `LOGIN_SERVICE_TOKEN`，auth/user 共享，至少 32 字符，不复用注册密钥。user 的 `POST /internal/member-credentials/verify` 必须携带 `X-Login-Service-Token`，位于网关公开前缀外。`USER_URL` 默认 `http://localhost:9105`；Compose 覆盖文件会配置容器地址。密钥缺失时登录返回 503。Redis 连接超时为 2 秒、命令超时为 3 秒，存储故障返回 503，不能继续认证。
+
+`LoginFlowTests` 使用真实 MySQL/Redis 与凭据 HTTP 测试服务，覆盖锁定、成功重置、故障不计次、校验租约、审计失败、过期、并发刷新与退出；`CredentialEndpointTests` 验证真实 BCrypt 和禁用账号。项目级真实服务测试见 [tests](../../../tests/README.md)。
 
 ## 接口原文对照
 

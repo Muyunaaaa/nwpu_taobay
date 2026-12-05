@@ -11,3 +11,5 @@
 注册依赖覆盖配置也由同一检查构建和启动：真实 MySQL、Redis、Leaf、auth、user、biz。`registration-infrastructure.py` 并发获取 2500 个 Leaf ID，覆盖多个号段，重启后再取 2500 个并检查未重用 ID；CI 还检查 Redis AOF 重启保留标记、内部接口鉴权，以及未配置短信供应商时明确返回 503。该检查不替换生产短信发送器，也不声称已经验证真实短信注册成功。
 
 在隔离的注册测试栈中，可设置 `REGISTRATION_SERVICE_TOKEN` 后执行 `python3 tests/registration-infrastructure.py --state-file <临时路径>`；重启 Leaf 后，用同一路径增加 `--after-restart` 再执行。端口不同时用 `--leaf-url`、`--auth-url`、`--user-url`、`--biz-url` 指定地址。部署及已有数据库初始化步骤见[部署说明](../deploy/README.md)。
+
+密码登录还由 `LoginFlowTests`（真实 MySQL/Redis，凭据 HTTP 测试服务）和 `CredentialEndpointTests`（真实 BCrypt）验证。CI 额外运行 `member-login.py`，在临时栈通过 Leaf 分配测试 ID、插入公开测试密码的 BCrypt 账号，跨真实 auth/user 校验登录、会员快照、审计、五次错误锁定、刷新和退出，最后删除该账号与审计；随后停止 Redis，确认会话校验在存储故障时返回 503。此脚本仅用于一次性测试栈，不可对共享开发库或生产库运行；短信注册仍未完成。运行示例：`python3 tests/member-login.py --mysql-container <临时 MySQL 容器 ID>`，Podman 可增加 `--engine podman`，其他端口使用 `--auth-url`、`--user-url`、`--leaf-url`。Redis 锁定数据随临时栈销毁。
