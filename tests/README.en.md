@@ -4,6 +4,8 @@
 
 ## GitHub CI
 
+Run `powershell.exe -NoProfile -File tests/live-sms-images.Tests.ps1` (or PowerShell 7) for six offline image preparation scenarios: cache reuse, primary download, fallback, both registries failing, tag failure and forced refresh. Docker is stubbed; no network, credentials or SMS are involved. Use `scripts/live-sms-stack.ps1 prepare` for a real environment check. See the [live SMS runbook](../deploy/live-sms.md).
+
 [Backend CI](../.github/workflows/backend-ci.yml) runs for pull requests and pushes to master. **Backend verification** uses JDK 17 to build and test the entire backend. It then builds product and gateway containers from the packaged JARs and checks their HTTP health endpoints. A Maven test separately checks that the gateway preserves request paths and query parameters. CI does not publish images or deploy the marketplace.
 
 See the [development guide](../DEVELOPMENT.en.md) for local test commands.

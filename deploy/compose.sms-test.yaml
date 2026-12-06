@@ -1,0 +1,27 @@
+# Apply after compose.registration.yaml for a single-recipient live test.
+services:
+  gateway:
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+  user:
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:9105/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+  biz:
+    environment:
+      REGISTRATION_SMS_PROVIDER: aliyun
+      SMS_ACCESS_KEY_ID: ${SMS_ACCESS_KEY_ID:?Set SMS_ACCESS_KEY_ID}
+      SMS_ACCESS_KEY_SECRET: ${SMS_ACCESS_KEY_SECRET:?Set SMS_ACCESS_KEY_SECRET}
+      SMS_SIGN_NAME: ${SMS_SIGN_NAME:?Set SMS_SIGN_NAME}
+      SMS_TEMPLATE_CODE: ${SMS_TEMPLATE_CODE:?Set SMS_TEMPLATE_CODE}
+      SMS_TEST_PHONE: ${SMS_TEST_PHONE:?Set SMS_TEST_PHONE}
+volumes:
+  mysql_data:
+    name: taobay-sms-test_mysql_data_v1
