@@ -10,6 +10,14 @@ Object storage, uploads, asset records and groups. The consuming service owns th
 - Build from backend: `.\mvnw.cmd -pl services/biz -am package`.
 - [Service ownership and pending contracts](../../../docs/service-map.en.md).
 
+## Registration SMS adapter boundary (translation)
+
+[Design §5.4.2 (page 110)](../../../docs/网上商城系统--概要设计说明书.pdf#page=110) assigns physical SMS delivery to biz. Auth owns the verification-code lifecycle.
+
+Internal `POST /internal/sms/registration` accepts `phone`, `code`, `validForSeconds` (fixed at 600) and authenticates `X-Registration-Service-Token` (`REGISTRATION_SERVICE_TOKEN`, at least 32 characters). Responses are 204 on success, 403 for authentication failure, 400 for malformed messages and 503 for a missing provider or delivery failure. The gateway does not route this path. Use private networking/TLS in production; never log bodies or codes.
+
+`RegistrationSmsSender` is the provider adapter contract: return only after the provider acknowledges the delivery request, and throw on failure. The PDF selects no provider and the repository has no provider credentials, so **no production adapter is supplied yet**. Fake senders are confined to tests. This path and DTO are supplemental implementation contracts, not entries from the original interface tables.
+
 ## Interface design records
 
 These are design entries, not claims of implementation. The specifications do not consistently declare HTTP methods. Addresses below preserve source spelling, ports and duplicate slashes. Identical paths can represent different operations. Source links open the original Chinese PDF pages.

@@ -4,7 +4,7 @@
 
 职责：登录、退出、刷新令牌、验证码。不负责角色授权或消费者注册。
 
-设计接口前缀：`/mall4cloud_auth`。接口表中的代表路径或路径族：ua/login、ua/login_out、ua/captcha。这些业务接口尚未实现。
+设计接口前缀：`/mall4cloud_auth`。接口表中的代表路径或路径族：ua/login、ua/login_out、ua/captcha。登录、退出、刷新令牌与图形验证码尚未实现；短信注册验证码见下文。
 
 - IDEA 入口：`com.nwpu.taobay.auth.AuthApplication`。
 - 默认端口：9101；可通过 `SERVER_PORT` 修改。
@@ -14,17 +14,19 @@
 
 ## 补充
 
-### 生成验证码
+### 已实现的注册验证码
 
-```
-POST /mall4cloud_auth/ua/sms/send
-```
+依据[需求 §3.3.15（第 40–41 页）](../../../docs/网上商城系统--软件需求规格说明书.pdf#page=40)、[设计 §3.3.15（第 53–54 页）](../../../docs/网上商城系统--概要设计说明书.pdf#page=53)和 §5.1/5.4.2：auth 使用 Redis 管理验证码，通过 Feign 调用 biz 发送短信。
 
-接收手机号和用途 `REGISTER`，生成 6 位验证码，10 分钟有效。
+`POST /mall4cloud_auth/ua/sms/send` 请求为 `{"phone":"13800000000","purpose":"REGISTER"}`，成功返回 **204 空正文**。验证码为 6 位数字，自生成起有效 600 秒，Redis 只保存绑定手机号和用途的 HMAC 摘要。只有 biz 确认发送成功后才可消费；发送失败返回 503 并废弃本次验证码。接口、日志和 DTO 的字符串表示均不输出验证码。
 
-测试使用可读取的假短信发送器；
+`POST /internal/registration-codes/consume` 接收 `phone`、`purpose`、`code`，必须携带 `X-Registration-Service-Token`。成功返回 204；错误、过期或已使用返回 400；认证失败返回 403。该路径位于网关公开前缀之外，服务自身也验证密钥。Redis Lua 保证原子限流与单次消费；不跨服务读取 user 数据库。
 
-公开接口不返回验证码。不要复用商户端图形验证码接口。
+60 秒重发间隔、每手机号自首次发送起的 24 小时窗口内最多 10 次发送、连续 5 次验证码错误后废弃，是当前实现参数，**并非 PDF 指定数值**。发送失败仍占用限额。生产环境还需在入口配置全局流量控制，短信供应商也应设置配额。
+
+启动需配置 Redis 的 `SPRING_DATA_REDIS_HOST`、`SPRING_DATA_REDIS_PORT`（以及部署所需密码/TLS）、`BIZ_URL`、`REGISTRATION_SERVICE_TOKEN` 和独立的 `REGISTRATION_CODE_SECRET`。两个密钥至少 32 字符，不提交到 Git。服务间使用私网/TLS，不应向客户端分发密钥。Feign 超时为连接 2 秒、读取 3 秒，关闭请求日志，不自动重试。未配置密钥时验证码业务返回 503；Redis 不可用时健康检查也会失败。
+
+`RegistrationCodesTests` 使用真实 Redis，覆盖过期、用途/手机号绑定、限流、错误次数、并发单次消费和短信故障；仅测试替换短信发送器。默认通过 Testcontainers 启动 Redis；受限环境可提供 `TAOBAY_TEST_REDIS_HOST/PORT` 指向专用测试实例。登录、锁定及令牌仍未实现。
 
 ## 接口原文对照
 
