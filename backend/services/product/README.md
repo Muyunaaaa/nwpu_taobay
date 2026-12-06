@@ -8,10 +8,45 @@
 
 - IDEA 入口：`com.nwpu.taobay.product.ProductApplication`。
 - 默认端口：9114；可通过 `SERVER_PORT` 修改。
-- 已实现：`GET /actuator/health`。
+- 已实现：`GET /actuator/health` 和商品详情查询。
 - 从 backend 目录单独构建：`.\mvnw.cmd -pl services/product -am package`。
 - [服务边界与待设计接口](../../../docs/service-map.md)。
 
+
+## 商品详情查询（用户端 #43）
+
+`GET /mall4cloud_product/ua/spu/prod_info?spuId=1001` 支持访客访问。`spuId` 是正整数商品款式 ID。响应为 JSON，包含字符串 `spuId`、名称 `name`、描述 `description`、图片 `images`（主图 `main`、详情图 `details`、缩略图 `thumbnails`）和规格列表 `skus`。每个 SKU 包含字符串 `skuId`、规格 `specs`、以人民币元为单位的 `price` 和可用库存 `availableStock`。
+
+有效且已上架的商品返回 `200`。缺少 ID、格式无效或 ID 小于 1 返回 `400`。商品不存在或已下架返回 `404`。库存为零的规格仍可展示。上述方法、字段和状态码是第一版的接口约定。
+
+### 使用 MySQL
+
+`product-db` 运行配置启用独立的 `taobay_product` 数据库。Flyway 在启动时创建商品款式和规格表。接口读取已上架商品及其规格，以 SKU 为单位返回当前价格和可用库存。新库为空，商品录入、评价、收藏和促销暂待实现。
+
+在 `deploy/.env` 增加 `PRODUCT_DB_PASSWORD`，使用独立的至少 24 位字母和数字。沿用现有 MySQL 的账号和数据卷。从仓库根目录运行：
+
+```powershell
+.\backend\mvnw.cmd -f backend/pom.xml -pl services/product -am package
+$composeArgs = @('--env-file', 'deploy/.env', '-f', 'deploy/compose.yaml', '-f', 'deploy/compose.product.yaml')
+docker compose @composeArgs up -d --wait mysql
+docker compose @composeArgs exec -T mysql bash /docker-entrypoint-initdb.d/02-create-product.sh
+docker compose @composeArgs up -d --build --wait product
+```
+
+已有 MySQL 数据卷需要显式执行上面的初始化脚本。它可重复运行，保留已建账号的密码。启用数据库后，可以用 `curl.exe http://localhost:9114/actuator/health` 检查服务和数据库连接。商品尚未录入时，按 ID 查询返回 `404`。
+
+数据库集成测试会用 Testcontainers 启动临时 MySQL 并载入测试商品。启动 Docker 后运行 `.\backend\mvnw.cmd -f backend/pom.xml -pl services/product -am test`，无需启动 Compose 或加载 `.env`。
+
+### 本地演示
+
+直接运行 JAR 时，可以开启内存示例数据。示例图片使用占位地址。从仓库根目录运行：
+
+```powershell
+.\backend\mvnw.cmd -f backend/pom.xml -pl services/product -am package
+java -jar backend/services/product/target/product-service-0.0.1-SNAPSHOT.jar --server.port=9116 --taobay.product.demo-data=true
+```
+
+在另一个终端运行 `curl.exe -i "http://localhost:9116/mall4cloud_product/ua/spu/prod_info?spuId=1001"` 验证。`9999` 是不存在的商品。
 
 ## 接口原文对照
 
