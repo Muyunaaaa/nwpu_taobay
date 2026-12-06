@@ -19,7 +19,7 @@
 
 内部接口 `POST /internal/sms/registration` 接收 `phone`、`code`、`validForSeconds`（固定 600），校验 `X-Registration-Service-Token`（环境变量 `REGISTRATION_SERVICE_TOKEN`，至少 32 字符），成功返回 204，认证失败 403，格式错误 400，供应商未配置或发送失败 503。该接口不在网关公开路由中，生产环境应使用私网/TLS；正文及验证码不得写入日志。
 
-`RegistrationSmsSender` 是供应商适配接口：供应商确认接收发送请求后才允许返回；故障须抛出异常。目前 PDF 未指定供应商，仓库也没有供应商凭据，**尚未提供生产适配实现**。不使用假发送器冒充发送成功；假发送器仅用于测试。接口路径和 DTO 是补充实现契约，不是原文接口表内容。
+`RegistrationSmsSender` 默认不启用。可选阿里云号码认证适配器使用 auth 生成的验证码，仅向指定的测试号码发送；供应商明确受理才返回，不代表终端已收到。[配置与验收](../../../deploy/live-sms.md)。仓库不提供云凭据。
 
 ## 接口原文对照
 

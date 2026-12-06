@@ -14,6 +14,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scripts:
+    name: Script verification
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Script regression tests (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          ./tests/scripts/registration/live-sms-images.Tests.ps1
+          ./tests/scripts/registration/live-sms-stack.Tests.ps1
+      - name: Script regression tests (PowerShell 7)
+        shell: pwsh
+        run: |
+          ./tests/scripts/registration/live-sms-images.Tests.ps1
+          ./tests/scripts/registration/live-sms-stack.Tests.ps1
   verify:
     name: Backend verification
     runs-on: ubuntu-24.04
@@ -78,10 +96,10 @@ jobs:
       - name: Verify Leaf allocation, restart and registration boundaries
         shell: bash
         run: |
-          python3 tests/registration-infrastructure.py --state-file "$RUNNER_TEMP/leaf-max-id"
+          python3 tests/integration/registration/registration-infrastructure.py --state-file "$RUNNER_TEMP/leaf-max-id"
           docker compose -f deploy/compose.yaml -f deploy/compose.registration.yaml exec -T redis redis-cli SET taobay:ci:persistence-marker persisted EX 600
           docker compose -f deploy/compose.yaml -f deploy/compose.registration.yaml restart leaf redis
-          python3 tests/registration-infrastructure.py --state-file "$RUNNER_TEMP/leaf-max-id" --after-restart
+          python3 tests/integration/registration/registration-infrastructure.py --state-file "$RUNNER_TEMP/leaf-max-id" --after-restart
           test "$(docker compose -f deploy/compose.yaml -f deploy/compose.registration.yaml exec -T redis redis-cli --raw GET taobay:ci:persistence-marker)" = persisted
           docker compose -f deploy/compose.yaml -f deploy/compose.registration.yaml exec -T redis redis-cli DEL taobay:ci:persistence-marker
 

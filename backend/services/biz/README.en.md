@@ -16,7 +16,7 @@ Object storage, uploads, asset records and groups. The consuming service owns th
 
 Internal `POST /internal/sms/registration` accepts `phone`, `code`, `validForSeconds` (fixed at 600) and authenticates `X-Registration-Service-Token` (`REGISTRATION_SERVICE_TOKEN`, at least 32 characters). Responses are 204 on success, 403 for authentication failure, 400 for malformed messages and 503 for a missing provider or delivery failure. The gateway does not route this path. Use private networking/TLS in production; never log bodies or codes.
 
-`RegistrationSmsSender` is the provider adapter contract: return only after the provider acknowledges the delivery request, and throw on failure. The PDF selects no provider and the repository has no provider credentials, so **no production adapter is supplied yet**. Fake senders are confined to tests. This path and DTO are supplemental implementation contracts, not entries from the original interface tables.
+`RegistrationSmsSender` is disabled by default. The opt-in Aliyun PNVS adapter sends the auth-generated code only to the configured test recipient and requires explicit provider acceptance. No credentials are supplied. See [live test instructions](../../../deploy/live-sms.md).
 
 ## Interface design records
 
