@@ -6,13 +6,13 @@ function Invoke-RegistrationRequest {
         return Invoke-WebRequest -Method Post -ContentType 'application/json' -UseBasicParsing -Uri $Uri -Body $Body -TimeoutSec 20
     } catch {
         $response = $_.Exception.Response
-        if (!$response) { throw 'Cannot reach the gateway. Run live-sms-stack.ps1 status. The outcome may be unknown; check the phone/provider before resending.' }
+        if (!$response) { throw 'Cannot reach the gateway. Run scripts/registration/live-sms-stack.ps1 status. The outcome may be unknown; check the phone/provider before resending.' }
         $status = [int]$response.StatusCode
         switch ($status) {
             400 { throw 'HTTP 400: check password rules, agreements and the six-digit code (expires after 10 minutes).' }
             409 { throw 'HTTP 409: this phone already has an account. No further registration SMS is needed.' }
             429 { throw 'HTTP 429: send/verification limit reached. Wait before retrying; do not repeatedly request SMS.' }
-            503 { throw 'HTTP 503: a registration dependency or SMS provider failed. Run .\scripts\live-sms-stack.ps1 diagnose and check deploy/live-sms.md. Do not immediately resend.' }
+            503 { throw 'HTTP 503: a registration dependency or SMS provider failed. Run .\scripts\registration\live-sms-stack.ps1 diagnose and check deploy/live-sms.md. Do not immediately resend.' }
             default { throw "HTTP ${status}: registration request failed. Check service status; request contents are not printed." }
         }
     }

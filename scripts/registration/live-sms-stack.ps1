@@ -4,8 +4,11 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
-$repo = Split-Path $PSScriptRoot -Parent
-. (Join-Path $PSScriptRoot 'live-sms-images.ps1')
+$repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+. (Join-Path $PSScriptRoot 'lib/live-sms-images.ps1')
+. (Join-Path $PSScriptRoot 'lib/live-sms-local.ps1')
+$savedDockerHost = $env:DOCKER_HOST
+$savedDockerContext = $env:DOCKER_CONTEXT
 Push-Location $repo
 try {
     $file = 'deploy/.env.sms-test'
@@ -19,16 +22,23 @@ try {
         return
     }
     if (!(Get-Command docker -ErrorAction SilentlyContinue)) { throw 'Install Docker Desktop and enable Linux containers first.' }
+    $localEndpoint = Get-SmsLocalDockerEndpoint
+    # Pin every child command to the endpoint just checked; restore caller settings on exit.
+    $env:DOCKER_CONTEXT = $null
+    $env:DOCKER_HOST = $localEndpoint
     $daemon = Invoke-SmsDocker -Arguments @('info','--format','{{.OSType}}')
     if ($daemon.ExitCode -ne 0) { throw 'Docker is not ready. Start Docker Desktop and wait for the engine to finish starting.' }
-    if (($daemon.Output -join '').Trim() -ne 'linux') { throw 'Switch Docker Desktop to Linux containers.' }
+    if (@($daemon.Output | ForEach-Object { $_.Trim() }) -cnotcontains 'linux') { throw 'Switch Docker Desktop to Linux containers.' }
     $compose = Invoke-SmsDocker -Arguments @('compose','version','--short')
     if ($compose.ExitCode -ne 0) { throw 'Docker Compose is missing. Update Docker Desktop.' }
     $composeVersion = [regex]::Match(($compose.Output -join ''), '\d+\.\d+\.\d+').Value
     if (!$composeVersion -or [version]$composeVersion -lt [version]'2.24.0') { throw 'Docker Compose 2.24 or newer is required. Update Docker Desktop.' }
     $stack = @('compose','-p','taobay-sms-test','--env-file',$file,'-f','deploy/compose.yaml','-f','deploy/compose.registration.yaml','-f','deploy/compose.sms-test.yaml')
-    if ($Action -ne 'prepare') {
-        if (!(Test-Path -LiteralPath $file)) { throw 'Run live-sms-stack.ps1 init and fill the SMS fields first.' }
+    if ($Action -in @('status','diagnose','stop')) {
+        $stack = @('compose','-p','taobay-sms-test','-f','deploy/compose.sms-lifecycle.yaml')
+    }
+    if ($Action -eq 'start') {
+        if (!(Test-Path -LiteralPath $file)) { throw 'Run scripts/registration/live-sms-stack.ps1 init and fill the SMS fields first.' }
         $config = Invoke-SmsDocker -Arguments ($stack + @('config','--quiet'))
         if ($config.ExitCode -ne 0) { throw 'Compose configuration is incomplete. Check the required fields in deploy/.env.sms-test (do not share its contents).' }
     }
@@ -66,6 +76,10 @@ try {
         Write-Host 'Forbidden.NoPermission: grant dypns:SendSmsVerifyCode to the RAM user owning this AccessKey. See deploy/live-sms.md.'
         return
     }
-    else { & docker @stack down }
+    else { & docker @stack down --remove-orphans }
     if ($LASTEXITCODE -ne 0) { throw "Docker Compose failed: $Action. Check port conflicts and service health; existing data was retained." }
-} finally { Pop-Location }
+} finally {
+    $env:DOCKER_HOST = $savedDockerHost
+    $env:DOCKER_CONTEXT = $savedDockerContext
+    Pop-Location
+}

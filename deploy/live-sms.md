@@ -12,11 +12,11 @@ RAM 管理员在「权限管理 → 权限策略 → 创建权限策略 → 脚�
 
 ## 2. 初始化
 
-每台电脑安装并启动 Docker Desktop（Linux 容器，Compose 2.24+），使用 Windows PowerShell 5.1 或 PowerShell 7。使用本机 Docker Desktop 的默认构建器；远程 Docker 主机不在此脚本支持范围。无需在本机安装 Java/Maven，脚本用 Java 17/Maven 容器打包。克隆包含本次改动的分支后，进入自己电脑的仓库目录（下面路径仅为示例）：
+每台电脑安装并启动 Docker Desktop（Linux 容器，Compose 2.24+），使用 Windows PowerShell 5.1 或 PowerShell 7。使用本机 Docker Desktop 的默认构建器；脚本会按 Docker 的优先级检查 `DOCKER_CONTEXT`、`DOCKER_HOST` 或当前 context，只接受本机 named pipe / Unix socket，拒绝 TCP（包括回环地址）、SSH 和远程 named pipe。检查发生在接触 Docker daemon 和读取短信配置之前；随后固定已验证的地址执行，退出时恢复调用者环境。无需在本机安装 Java/Maven，脚本用 Java 17/Maven 容器打包。克隆包含本次改动的分支后，进入自己电脑的仓库目录（下面路径仅为示例）：
 
 ```powershell
 Set-Location 'E:\@DevCode\nwpu_taobay'
-.\scripts\live-sms-stack.ps1 init
+.\scripts\registration\live-sms-stack.ps1 init
 notepad .\deploy\.env.sms-test
 ```
 
@@ -25,16 +25,16 @@ notepad .\deploy\.env.sms-test
 ## 3. 启动，再发一条
 
 ```powershell
-.\scripts\live-sms-stack.ps1 start
-.\scripts\live-sms-stack.ps1 status
-.\scripts\test-live-registration.ps1
+.\scripts\registration\live-sms-stack.ps1 start
+.\scripts\registration\live-sms-stack.ps1 status
+.\tests\manual\registration\test-live-registration.ps1
 ```
 
 启动先检查环境并准备四个基础镜像：本地已有则复用，否则从 Docker Hub 下载，失败后自动尝试 Docker Official Images 在 public ECR 的同版本镜像并标记到本地标准名称。全程验证 TLS，两个仓库均失败会停止并提示检查 Docker Desktop 代理/证书。镜像准备好后，脚本用本地默认构建器构建，启动阶段禁止再次拉取镜像。
 
-可在配置短信凭据之前单独执行 `.\scripts\live-sms-stack.ps1 prepare`，只准备镜像，不启动服务、不发送短信。增加 `-RefreshImages` 可强制重新访问仓库，适合复查下载与备用源；默认无需刷新。失败后直接重跑即可复用已下载内容。
+可在配置短信凭据之前单独执行 `.\scripts\registration\live-sms-stack.ps1 prepare`，只准备镜像，不启动服务、不发送短信。增加 `-RefreshImages` 可强制重新访问仓库，适合复查下载与备用源；默认无需刷新。失败后直接重跑即可复用已下载内容。
 
-`live-sms-stack.ps1` 始终是操作入口；`live-sms-images.ps1` 是它加载的内部函数文件，不是替代入口。
+`scripts/registration/live-sms-stack.ps1` 始终是操作入口；`scripts/registration/lib/` 中的文件由它自动加载。真实短信人工验收入口位于 `tests/manual/registration/`。目录与用途见[脚本索引](../scripts/README.md)。
 
 首次打包还需要访问 Maven Central 和 GitHub（Leaf 源码），Maven 使用独立缓存卷。脚本不能修复断网、被阻断的源或错误的云凭据；会在对应步骤报告失败。独立项目和测试数据卷不写普通开发库，但主机端口与普通部署相同；若冲突，请先正常停止占用端口的旧实例，不要删除数据卷。每台机器需单独 init 并填自己的短信凭据，不能复制他人的密钥文件。
 
@@ -44,9 +44,9 @@ notepad .\deploy\.env.sms-test
 
 ## 4. 排错和停止
 
-发码 503 后先运行 `.\scripts\live-sms-stack.ps1 diagnose`：只显示服务状态与脱敏供应商诊断，不会发送新短信。`Forbidden.NoPermission` 表示必须给当前 AccessKey 所属 RAM 用户授权上述操作；使用同一 AccessKey 时无需重建容器。若修改 AccessKey，则重新 start 加载配置。
+发码 503 后先运行 `.\scripts\registration\live-sms-stack.ps1 diagnose`：只显示服务状态与脱敏供应商诊断，不会发送新短信。`Forbidden.NoPermission` 表示必须给当前 AccessKey 所属 RAM 用户授权上述操作；使用同一 AccessKey 时无需重建容器。若修改 AccessKey，则重新 start 加载配置。
 
-已经通过 Taobay 成功发出验证码时，用 `.\scripts\test-live-registration.ps1 -SkipSend` 在有效期内继续注册，避免再发一条短信。控制台手工发送的码不适用。
+已经通过 Taobay 成功发出验证码时，用 `.\tests\manual\registration\test-live-registration.ps1 -SkipSend` 在有效期内继续注册，避免再发一条短信。控制台手工发送的码不适用。
 
 | 现象 | 下一步 |
 |---|---|
@@ -59,4 +59,4 @@ notepad .\deploy\.env.sms-test
 | 注册 400 / 409 | 400 检查密码与验证码，验证码有效 10 分钟；409 是本测试库已注册。 |
 | 注册 503 | 检查 auth、Leaf、MySQL；消费成功后若取号或入库失败，需要修复服务后重新获取验证码。 |
 
-用 `.\scripts\live-sms-stack.ps1 stop` 停止，不删除数据。一次性 RAM AccessKey 测试后禁用。没有真实手机回执与 201，不标记真机验收已通过。
+用 `.\scripts\registration\live-sms-stack.ps1 stop` 移除本地测试项目容器及网络，保留数据卷。`stop`、`status`、`diagnose` 使用不含凭据的生命周期配置，即使 `.env.sms-test` 已删除或密钥被清空也能运行；不要直接用 `compose.sms-lifecycle.yaml` 启动服务。一次性 RAM AccessKey 测试后禁用。没有真实手机回执与 201，不标记真机验收已通过。
