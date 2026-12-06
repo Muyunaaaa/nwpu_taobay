@@ -38,6 +38,12 @@ services:
       - "127.0.0.1:9103:9103"
   user:
     build: ../backend/services/user
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      USER_DB_URL: jdbc:mysql://mysql:3306/taobay_user
+      USER_DB_PASSWORD: "${USER_DB_PASSWORD:?Set USER_DB_PASSWORD}"
     ports:
       - "127.0.0.1:9105:9105"
   order:
