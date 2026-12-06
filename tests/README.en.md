@@ -9,3 +9,7 @@
 See the [development guide](../DEVELOPMENT.en.md) for local test commands.
 
 The user and auth tests each start a disposable MySQL 8.4 instance using Testcontainers. Start Docker and run `.\backend\mvnw.cmd -f backend/pom.xml -pl "services/user,services/auth" -am test` from the repository root. Compose and deploy/.env are not required. The first run needs access to the container images; test databases are discarded after the test process ends.
+
+The same check also builds and starts real MySQL, Redis, Leaf, auth, user and biz through the registration override. `registration-infrastructure.py` concurrently requests 2500 Leaf IDs across multiple segments, then checks another 2500 after restart for reuse. CI also verifies a Redis AOF marker survives restart, internal endpoints authenticate callers, and a missing SMS provider returns 503. It substitutes no production SMS sender and makes no claim of successful registration through a real SMS provider.
+
+Against an isolated registration test stack, set `REGISTRATION_SERVICE_TOKEN` and run `python3 tests/registration-infrastructure.py --state-file <temporary-path>`. Restart Leaf and rerun with the same path and `--after-restart`. Use `--leaf-url`, `--auth-url`, `--user-url`, `--biz-url` for other ports. See the [deployment instructions](../deploy/README.en.md) for startup and existing-database initialization.

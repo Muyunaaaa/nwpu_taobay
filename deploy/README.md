@@ -30,3 +30,40 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml down # 停止
 
 # 部署至真实环境
 待补充
+
+## 注册依赖（可选覆盖配置）
+
+依据[概要设计 §5.1/5.4.2（第 106–110 页）](../docs/网上商城系统--概要设计说明书.pdf#page=106)，注册链路使用 Redis、Feign、biz 短信服务及基于美团 Leaf 的 ID 服务。`compose.registration.yaml` 在现有部署之上增加 Redis、Leaf，配置 user/auth/biz 的服务地址、数据库与密钥，并等待依赖健康后启动 user。只运行商品/网关时无需使用此覆盖文件。数据库连接修复 PR #8 仍独立保留；覆盖文件也显式配置注册所需的 user 数据库。
+
+在 `deploy/.env` 原有三项之外增加以下三项，各自使用不同的、至少 32 位字母和数字组成的随机值；不要提交真实值：
+
+```dotenv
+LEAF_DB_PASSWORD=<leaf-database-password>
+REGISTRATION_SERVICE_TOKEN=<shared-registration-service-token>
+REGISTRATION_CODE_SECRET=<independent-code-hmac-secret>
+```
+
+`LEAF_MEMBER_KEY` 在本地覆盖文件中固定为 `member`，无需再生成配置。先按前文打包后端 JAR，再从仓库根目录执行：
+
+```powershell
+docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.registration.yaml config --quiet
+docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.registration.yaml up --build -d mysql redis leaf auth user biz gateway
+docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.registration.yaml ps
+docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.registration.yaml down
+```
+
+已有 MySQL 数据卷不会重新运行初始化脚本。首次启用 Leaf 时，应先停止 user 及任何写入会员表的进程，再启用包含 `LEAF_DB_PASSWORD` 的 MySQL 配置并显式初始化：
+
+```powershell
+docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.registration.yaml stop user leaf
+docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.registration.yaml up -d --wait mysql
+docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.registration.yaml exec -T mysql bash /docker-entrypoint-initdb.d/02-create-leaf.sh
+```
+
+然后执行上面的完整启动命令。脚本创建 `taobay_leaf`、仅有号段表 SELECT/UPDATE 权限的 `leaf_app`，并首次建立 `member` 号段。初始 ID 至少为 1000000，且高于当时已有的最大会员 ID；已有号段不会重置。起点和初始步长 1000 是本地实现参数，并非 PDF 指定数值。已有数据库账号的密码不会因重复执行脚本而改变，沿用其原密码。恢复备份时必须一起恢复会员数据与 Leaf 号段水位，并确保水位高于已发放 ID；不要删除号段表或重置其 `max_id`。
+
+Leaf 镜像在构建阶段下载上游提交 `86a6441d263497b9f9ee321de13422b9c63f0c06`，验证归档 SHA-256，编译未经修改的 `leaf-core` 号段实现及必要类型；附带上游许可证与来源记录。项目只补充 Java 17/Spring Boot 3.5 的 HTTP、连接池适配，保留 `GET /api/segment/get/{key}` 契约，不自行实现取号算法，也不启用 Snowflake/ZooKeeper。它是独立的部署构建，不属于 backend Maven reactor；用 `docker compose ... build leaf` 构建。首次构建需访问 GitHub 与 Maven Central。
+
+本地映射：Redis `127.0.0.1:6379`、Leaf `127.0.0.1:9115`。Redis 使用 AOF 且每次写入同步落盘，数据保存在独立卷中，普通 `down` 不删除该卷。不要用 `down -v` 清理正在使用的验证码数据。此配置面向本地开发，Redis 没有对外认证；线上应另行配置私网、认证/TLS及备份策略。
+
+短信供应商仍未选定，biz 没有生产发送适配器，验证码发送应返回 503；不能把依赖启动成功当成完整注册可用。前端跳转与登录业务也仍待实现。
