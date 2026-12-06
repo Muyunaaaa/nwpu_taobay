@@ -92,3 +92,42 @@ jobs:
         if: always() && steps.compose.outcome != 'skipped'
         working-directory: deploy
         run: docker compose down --remove-orphans
+  pr_review:
+    name: AI PR Review
+    if: >-
+      github.event_name == 'pull_request' &&
+      (github.event.action == 'opened' || github.event.action == 'reopened') &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.sender.type != 'Bot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Check relay settings
+        shell: bash
+        env:
+          OPENAI_KEY: ${{ secrets.OPENAI_KEY }}
+          PR_AGENT_BASE_URL: ${{ vars.PR_AGENT_BASE_URL }}
+          PR_AGENT_MODEL: ${{ vars.PR_AGENT_MODEL }}
+          PR_AGENT_INPUT_LIMIT: ${{ vars.PR_AGENT_INPUT_LIMIT }}
+        run: |
+          : "${OPENAI_KEY:?Missing secret OPENAI_KEY}"
+          : "${PR_AGENT_BASE_URL:?Missing variable PR_AGENT_BASE_URL}"
+          : "${PR_AGENT_MODEL:?Missing variable PR_AGENT_MODEL}"
+          [[ "$PR_AGENT_INPUT_LIMIT" =~ ^[1-9][0-9]*$ ]] || { echo '::error::Set PR_AGENT_INPUT_LIMIT to the verified positive input-token limit'; exit 1; }
+          [[ "$PR_AGENT_BASE_URL" == https://* ]] || { echo '::error::PR_AGENT_BASE_URL must use HTTPS'; exit 1; }
+      - name: The PR Agent
+        uses: The-PR-Agent/pr-agent@v0.51.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_KEY }}
+          OPENAI.API_BASE: ${{ vars.PR_AGENT_BASE_URL }}
+          config.model: openai/${{ vars.PR_AGENT_MODEL }}
+          config.custom_model_max_tokens: ${{ vars.PR_AGENT_INPUT_LIMIT }}
+          config.fallback_models: '[]'
+          github_action_config.auto_review: 'true'
+          github_action_config.auto_describe: 'false'
+          github_action_config.auto_improve: 'false'
+
