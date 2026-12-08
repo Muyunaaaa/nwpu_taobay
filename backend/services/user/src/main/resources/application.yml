@@ -15,3 +15,12 @@ management:
     web:
       exposure:
         include: health
+registration:
+  auth-url: ${AUTH_URL:http://localhost:9101}
+  leaf-url: ${LEAF_URL:http://localhost:9115}
+  leaf-key: ${LEAF_MEMBER_KEY:}
+  service-token: ${REGISTRATION_SERVICE_TOKEN:}
+spring.cloud.openfeign.client.config.default:
+  connectTimeout: 2000
+  readTimeout: 3000
+  loggerLevel: none

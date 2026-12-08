@@ -2,3 +2,4 @@
 *.log
 **/.idea/
 /deploy/.env
+/deploy/.env.sms-test

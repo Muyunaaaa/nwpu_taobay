@@ -36,8 +36,8 @@ cd nwpu_taobay
 
 Open the repository in IntelliJ IDEA. The local setup scripts initialize deploy/.env, generate database passwords and configure the backend run environment. Do not commit this file. If editing passwords, keep the required length and use only letters and digits. Choose one approach:
 
-1. Close IDEA and run `./scripts/sync-idea-env.ps1` to configure its default Spring Boot launches. Reopen IDEA and run the application normally.
-2. Run `./scripts/setup-idea.ps1` to create a named **Taobay Local - XX** configuration per service. Select the generated configuration rather than the run button in the Java source.
+1. Close IDEA and run `./scripts/dev/sync-idea-env.ps1` to configure its default Spring Boot launches. Reopen IDEA and run the application normally.
+2. Run `./scripts/dev/setup-idea.ps1` to create a named **Taobay Local - XX** configuration per service. Select the generated configuration rather than the run button in the Java source.
 
 ## Build and run locally
 

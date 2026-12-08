@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param([Parameter(Mandatory,Position=0)][string]$Service)
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'local-dev.ps1')
+. (Join-Path $PSScriptRoot 'lib/local-dev.ps1')
 $services = @(Get-LocalServices)
 $selected = $services | Where-Object Name -eq $Service
 if (-not $selected) { throw "Unknown service. Choose: $($services.Name -join ', ')" }

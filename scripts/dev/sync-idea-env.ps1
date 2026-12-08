@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param()
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'local-dev.ps1')
+. (Join-Path $PSScriptRoot 'lib/local-dev.ps1')
 $path = Join-Path $Repo '.idea/workspace.xml'
 if (-not (Test-Path -LiteralPath $path)) { throw 'Open the repository root in IDEA, create your service run configurations, then close the project before syncing.' }
 $null = Initialize-LocalEnv

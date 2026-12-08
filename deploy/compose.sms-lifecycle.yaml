@@ -1,0 +1,17 @@
+# Read-only inspection / teardown only. Never use this file for up/build.
+# No environment interpolation: stop works after credentials are removed.
+services:
+  mysql:
+    image: scratch
+  redis:
+    image: scratch
+  leaf:
+    image: scratch
+  auth:
+    image: scratch
+  user:
+    image: scratch
+  biz:
+    image: scratch
+  gateway:
+    image: scratch

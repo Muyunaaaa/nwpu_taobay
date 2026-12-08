@@ -75,7 +75,7 @@ nwpu_taobay/
    先关闭IDEA，运行：
 
    ```bash
-   ./scripts/sync-idea-env.ps1
+   ./scripts/dev/sync-idea-env.ps1
    ```
 
    运行后所有默认的spring boot运行配置皆可运行
@@ -85,7 +85,7 @@ nwpu_taobay/
    运行：
 
    ```bash
-   ./scripts/setup-idea.ps1
+   ./scripts/dev/setup-idea.ps1
    ```
 
    运行后会创建Taobay Local - XX的运行配置，直接运行即可，这种情况下不能使用IDEA在代码处直接运行
