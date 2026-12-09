@@ -8,3 +8,19 @@ management:
     web:
       exposure:
         include: health
+---
+spring:
+  config:
+    activate:
+      on-profile: "!product-db"
+  autoconfigure:
+    exclude: org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+---
+spring:
+  config:
+    activate:
+      on-profile: product-db
+  datasource:
+    url: ${PRODUCT_DB_URL:jdbc:mysql://localhost:3307/taobay_product}
+    username: ${PRODUCT_DB_USERNAME:product_app}
+    password: ${PRODUCT_DB_PASSWORD}
