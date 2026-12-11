@@ -13,7 +13,7 @@ class GatewayApplicationTests {
 
     @Test
     void doesNotRoutePrivateRegistrationEndpoints() {
-        for (String path : new String[]{"/internal/registration-codes/consume", "/internal/sms/registration", "/internal/member-credentials/verify"}) {
+        for (String path : new String[]{"/internal/registration-codes/consume", "/internal/sms/registration", "/internal/member-credentials/verify", "/internal/member-sessions/introspect"}) {
             var response = http.postForEntity(path, java.util.Map.of(), String.class);
             assertThat(response.getStatusCode().value()).isEqualTo(404);
         }
