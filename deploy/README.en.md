@@ -32,12 +32,13 @@ Linux-specific setup and production deployment are not yet documented.
 
 [Design §5.1/5.4.2 (pages 106–110)](../docs/网上商城系统--概要设计说明书.pdf#page=106) calls for Redis, Feign, biz SMS and a Meituan Leaf ID service. `compose.registration.yaml` adds Redis/Leaf and supplies service addresses, database settings and secrets for user/auth/biz. User waits for healthy dependencies. Product/gateway-only deployments do not need this override. Database fix PR #8 stays separate; the override also explicitly supplies the user database configuration needed for registration.
 
-Add three independent random values of at least 32 letters/digits to the existing `deploy/.env`. Never commit real values:
+Add four independent random values of at least 32 letters/digits to the existing `deploy/.env`. Never commit real values:
 
 ```dotenv
 LEAF_DB_PASSWORD=<leaf-database-password>
 REGISTRATION_SERVICE_TOKEN=<shared-registration-service-token>
 REGISTRATION_CODE_SECRET=<independent-code-hmac-secret>
+LOGIN_SERVICE_TOKEN=<independent-login-service-token>
 ```
 
 The local override fixes `LEAF_MEMBER_KEY` at `member`. Package the backend JARs as above, then run from the repository root:

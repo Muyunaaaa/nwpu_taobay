@@ -55,7 +55,7 @@ jobs:
       - name: Generate temporary database passwords for CI
         shell: bash
         run: |
-          for key in MYSQL_ROOT_PASSWORD USER_DB_PASSWORD AUTH_DB_PASSWORD LEAF_DB_PASSWORD REGISTRATION_SERVICE_TOKEN REGISTRATION_CODE_SECRET; do
+          for key in MYSQL_ROOT_PASSWORD USER_DB_PASSWORD AUTH_DB_PASSWORD LEAF_DB_PASSWORD REGISTRATION_SERVICE_TOKEN REGISTRATION_CODE_SECRET LOGIN_SERVICE_TOKEN; do
             value="$(openssl rand -hex 16)"
             echo "::add-mask::$value"
             echo "$key=$value" >> "$GITHUB_ENV"
@@ -102,6 +102,20 @@ jobs:
           python3 tests/integration/registration/registration-infrastructure.py --state-file "$RUNNER_TEMP/leaf-max-id" --after-restart
           test "$(docker compose -f deploy/compose.yaml -f deploy/compose.registration.yaml exec -T redis redis-cli --raw GET taobay:ci:persistence-marker)" = persisted
           docker compose -f deploy/compose.yaml -f deploy/compose.registration.yaml exec -T redis redis-cli DEL taobay:ci:persistence-marker
+
+      - name: Verify real member password login
+        shell: bash
+        run: |
+          mysql_container="$(docker compose -f deploy/compose.yaml -f deploy/compose.registration.yaml ps -q mysql)"
+          python3 tests/member-login.py --mysql-container "$mysql_container"
+
+      - name: Verify session storage outage fails closed
+        shell: bash
+        run: |
+          docker compose -f deploy/compose.yaml -f deploy/compose.registration.yaml stop redis
+          token="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          status="$(curl --silent --show-error --max-time 10 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" http://127.0.0.1:9101/mall4cloud_auth/a/session)"
+          test "$status" = 503
 
       - name: Collect container diagnostics
         if: failure() && steps.compose.outcome != 'skipped'
