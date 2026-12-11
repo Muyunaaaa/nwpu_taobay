@@ -1,0 +1,12 @@
+services:
+  mysql:
+    environment:
+      PRODUCT_DB_PASSWORD: "${PRODUCT_DB_PASSWORD:?Set PRODUCT_DB_PASSWORD}"
+  product:
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: product-db
+      PRODUCT_DB_URL: jdbc:mysql://mysql:3306/taobay_product
+      PRODUCT_DB_PASSWORD: "${PRODUCT_DB_PASSWORD:?Set PRODUCT_DB_PASSWORD}"

@@ -64,4 +64,4 @@ The Leaf image downloads upstream commit `86a6441d263497b9f9ee321de13422b9c63f0c
 
 Local endpoints are Redis at `127.0.0.1:6379` and Leaf at `127.0.0.1:9115`. Redis uses AOF with synchronous writes and a dedicated volume retained by ordinary `down`. Do not use `down -v` to clean active verification-code data. This configuration is for local development and provides no external Redis authentication. Production needs separate private networking, authentication/TLS and backup configuration.
 
-No SMS provider has been selected and biz has no production sender adapter, so code sending must return 503. Healthy dependencies do not mean the complete registration flow is available. Shopper password login, token refresh and logout can be exercised with this override; see [auth](../backend/services/auth/README.en.md). SMS login, entitlement synchronization and frontend navigation remain pending.
+The default deployment has no active sender (503). For an opt-in, single-recipient Aliyun live registration test, see [the runbook](live-sms.md). Healthy dependencies do not prove handset delivery.
