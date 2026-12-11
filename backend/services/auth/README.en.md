@@ -26,7 +26,28 @@ The 60-second resend interval, maximum 10 sends per phone in a 24-hour window st
 
 Configure `SPRING_DATA_REDIS_HOST`, `SPRING_DATA_REDIS_PORT` (plus deployment-specific password/TLS), `BIZ_URL`, `REGISTRATION_SERVICE_TOKEN` and an independent `REGISTRATION_CODE_SECRET`. Both secrets need at least 32 characters and must stay out of Git. Use private networking/TLS; never distribute service credentials to clients. Feign uses 2-second connect and 3-second read timeouts, no request logging or automatic retries. Missing secrets cause 503; unavailable Redis also fails the production health check.
 
-`RegistrationCodesTests` uses real Redis for expiry, phone/purpose binding, limits, failed guesses, concurrent single consumption and delivery failure. Only tests replace the SMS sender. Redis starts through Testcontainers by default; restricted environments may supply `TAOBAY_TEST_REDIS_HOST/PORT` for a dedicated test instance. Login, lockouts and tokens remain unimplemented.
+`RegistrationCodesTests` uses real Redis for expiry, phone/purpose binding, limits, failed guesses, concurrent single consumption and delivery failure. Only tests replace the SMS sender. Redis starts through Testcontainers by default; restricted environments may supply `TAOBAY_TEST_REDIS_HOST/PORT` for a dedicated test instance. Password-login tests are described below.
+
+### Implemented shopper password login (translation of the Chinese README)
+
+Based on [requirements §3.3.16 (page 42 onward)](../../../docs/网上商城系统--软件需求规格说明书.pdf#page=42), the [password-login alternative in design §3.3.15 (pages 53–54)](../../../docs/网上商城系统--概要设计说明书.pdf#page=53), interface table §4.1.1 and security design §7. Auth calls user through Feign; user verifies BCrypt and returns the active member ID, level and points. Auth never reads user tables.
+
+| Method and path | Request/result |
+|---|---|
+| `POST /mall4cloud_auth/ua/login` | `{"phone":"13800000000","password":"Example123!"}`; 200 returns `accessToken`, `tokenType: "Bearer"`, `expiresIn` in seconds and `session` |
+| `GET /mall4cloud_auth/a/session` | Requires `Authorization: Bearer <token>`; returns the session snapshot |
+| `POST /mall4cloud_auth/ua/token/refresh` | Requires the current Bearer; returns a replacement and immediately invalidates the old token |
+| `POST /mall4cloud_auth/ua/login_out` | Requires the current Bearer; revokes that session and returns 204 |
+
+`session` contains `member: {memberId, membershipLevel, points}`, `loginTime` (Unix seconds) and `channel` (`MOBILE`/`WEB` inferred from User-Agent). IDs and points are strings. Invalid input returns 400; incorrect passwords and unregistered accounts return 401 (with an explicit unregistered message); the fifth consecutive failure and subsequent attempts during lockout return 423; an ongoing check for the same phone returns 429; dependency failures return 503. A valid password clears consecutive failures; service outages do not count. Lockout lasts 900 seconds from the fifth failure and rejects correct passwords too. This follows the explicit requirement of five consecutive failures and a 15-minute lockout, without adding the 10-minute counting window illustrated in design §7.
+
+The PDFs prescribe neither token format nor lifetime. The supplemental contract uses random Redis session tokens, valid for 15 minutes and refreshable up to 24 hours after initial login. Redis stores only SHA-256 token digests and session metadata. Atomic Lua rotation gives concurrent refreshes one winner. Spring Security validates these protected endpoints and responses disable caching. Authorization in other business services, entitlement state, contextual frontend navigation, SMS login and the agreement-selection page remain pending; the entire login scenario is not yet accepted. Merchant/platform login and graphical captchas also remain pending.
+
+Auth adds Flyway `V1__create_member_login_audit.sql`. After credential verification it records time, connection-peer IP, device and channel before issuing a token; failed auditing prevents issuance. There is no transaction across MySQL and Redis: a later session-storage failure leaves a credential-verification audit record. Arbitrary `X-Forwarded-For` headers are ignored. Requests through the gateway currently record its address; a trusted proxy chain for original client IPs remains pending.
+
+Configure an independent shared auth/user `LOGIN_SERVICE_TOKEN` of at least 32 characters, distinct from registration secrets. User's `POST /internal/member-credentials/verify` requires `X-Login-Service-Token` and sits outside public gateway prefixes. `USER_URL` defaults to `http://localhost:9105`; the Compose override supplies the container address. Missing configuration returns 503 for login. Redis connect/command timeouts are 2/3 seconds; storage failures return 503 and cannot authenticate.
+
+`LoginFlowTests` uses real MySQL/Redis and a credential HTTP fixture for locking, reset, dependency errors, lease fencing, failed auditing, expiry, concurrent refresh and logout. `CredentialEndpointTests` checks real BCrypt and disabled accounts. See [project tests](../../../tests/README.en.md) for deployed-service verification.
 
 ## Interface design records
 

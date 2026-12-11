@@ -22,7 +22,7 @@ Flyway migrations create the member account table with a member ID, unique phone
 
 The internal `MemberAccounts` component creates accounts and checks passwords. Callers supply unique member IDs; the database does not generate IDs. The registration flow calls the specified Leaf service through Feign. Password checks return member IDs without exposing hashes. Passwords must contain 6–20 characters and at least two categories among letters (both cases counted together), digits and symbols. Disabled accounts cannot pass password checks. Callers must validate the SMS code, password confirmation and agreement acceptance before creating an account.
 
-The registration HTTP endpoint, Leaf calls and code consumption are described below. Credential-check HTTP endpoints, login failure lockouts and tokens remain unimplemented. Where the registration screen description differs from the requirements, validation follows requirements §3.3.15.
+The registration HTTP endpoint, Leaf calls and code consumption are described below. The credential-check HTTP endpoint is described below; auth implements login lockouts and tokens. Where the registration screen description differs from the requirements, validation follows requirements §3.3.15.
 
 `MemberAccountsTests` uses real MySQL to verify migrations, password hashes, independent salts, account status and concurrent phone uniqueness with the existing Testcontainers configuration.
 
@@ -36,7 +36,11 @@ Configure `AUTH_URL`, `LEAF_URL`, `LEAF_MEMBER_KEY` and a `REGISTRATION_SERVICE_
 
 Code consumption and MySQL insertion are not a distributed transaction. If Leaf or MySQL fails after consumption, the code stays consumed and the user must request another. Used codes are never restored for retries. Phone uniqueness is checked before auth and enforced again by the database. HTTP methods, DTOs, error statuses, channel inference and retry behavior are supplemental implementation contracts, not details specified by the PDFs. The full flow follows requirements §3.3.15 while retaining the simplified design screen's original text for comparison.
 
-`RegistrationTests` uses real MySQL and HTTP test doubles for Feign contracts, large Leaf IDs, initial membership information, validation order, duplicates and dependency failures. A real SMS provider, Leaf deployment, frontend login navigation and login behavior remain to be integrated. The [optional registration deployment](../../../deploy/README.en.md) supplies Redis/Leaf and service environment variables. The complete flow remains unavailable until the SMS provider and frontend are integrated. The base container database fix is tracked separately in PR #8.
+`RegistrationTests` uses real MySQL and HTTP test doubles for Feign contracts, large Leaf IDs, initial membership information, validation order, duplicates and dependency failures. A real SMS provider and frontend navigation remain pending; auth implements password login. The [optional registration deployment](../../../deploy/README.en.md) supplies Redis/Leaf and service environment variables. The complete flow remains unavailable until the SMS provider and frontend are integrated. The base container database fix is tracked separately in PR #8.
+
+### Internal login credentials (translation of the Chinese README)
+
+`POST /internal/member-credentials/verify` is for auth only and requires `X-Login-Service-Token` matching an independent `LOGIN_SERVICE_TOKEN` of at least 32 characters. It verifies BCrypt and active status, returning `VALID`/`INVALID`/`UNREGISTERED` with the active member ID, level and points, never the hash. The gateway does not route this internal path. Auth owns locking, sessions and auditing. See [auth contracts](../auth/README.en.md).
 
 ## Interface design records
 

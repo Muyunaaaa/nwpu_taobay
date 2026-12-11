@@ -55,6 +55,16 @@ public class MemberAccounts {
         return matches.get(0);
     }
 
+    public java.util.Optional<Member> activeMember(long memberId) {
+        return jdbc.query("""
+                SELECT id, membership_level, points FROM member_account WHERE id = ? AND status = 'ACTIVE'
+                """, (row, index) -> new Member(Long.toString(row.getLong("id")),
+                row.getString("membership_level"), Long.toString(row.getLong("points"))), memberId)
+                .stream().findFirst();
+    }
+
+    public record Member(String memberId, String membershipLevel, String points) { }
+
     public boolean exists(String phone) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
                 "SELECT EXISTS(SELECT 1 FROM member_account WHERE phone = ?)", Boolean.class, phone));

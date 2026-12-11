@@ -7,6 +7,10 @@ spring:
     url: ${AUTH_DB_URL:jdbc:mysql://localhost:3307/taobay_auth}
     username: ${AUTH_DB_USERNAME:auth_app}
     password: ${AUTH_DB_PASSWORD}
+  data:
+    redis:
+      connect-timeout: 2s
+      timeout: 3s
   sql:
     init:
       mode: never
@@ -23,3 +27,6 @@ spring.cloud.openfeign.client.config.default:
   connectTimeout: 2000
   readTimeout: 3000
   loggerLevel: none
+login:
+  user-url: ${USER_URL:http://localhost:9105}
+  service-token: ${LOGIN_SERVICE_TOKEN:}

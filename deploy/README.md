@@ -35,12 +35,13 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml down # 停止
 
 依据[概要设计 §5.1/5.4.2（第 106–110 页）](../docs/网上商城系统--概要设计说明书.pdf#page=106)，注册链路使用 Redis、Feign、biz 短信服务及基于美团 Leaf 的 ID 服务。`compose.registration.yaml` 在现有部署之上增加 Redis、Leaf，配置 user/auth/biz 的服务地址、数据库与密钥，并等待依赖健康后启动 user。只运行商品/网关时无需使用此覆盖文件。数据库连接修复 PR #8 仍独立保留；覆盖文件也显式配置注册所需的 user 数据库。
 
-在 `deploy/.env` 原有三项之外增加以下三项，各自使用不同的、至少 32 位字母和数字组成的随机值；不要提交真实值：
+在 `deploy/.env` 原有三项之外增加以下四项，各自使用不同的、至少 32 位字母和数字组成的随机值；不要提交真实值：
 
 ```dotenv
 LEAF_DB_PASSWORD=<leaf-database-password>
 REGISTRATION_SERVICE_TOKEN=<shared-registration-service-token>
 REGISTRATION_CODE_SECRET=<independent-code-hmac-secret>
+LOGIN_SERVICE_TOKEN=<independent-login-service-token>
 ```
 
 `LEAF_MEMBER_KEY` 在本地覆盖文件中固定为 `member`，无需再生成配置。先按前文打包后端 JAR，再从仓库根目录执行：
@@ -66,4 +67,4 @@ Leaf 镜像在构建阶段下载上游提交 `86a6441d263497b9f9ee321de13422b9c6
 
 本地映射：Redis `127.0.0.1:6379`、Leaf `127.0.0.1:9115`。Redis 使用 AOF 且每次写入同步落盘，数据保存在独立卷中，普通 `down` 不删除该卷。不要用 `down -v` 清理正在使用的验证码数据。此配置面向本地开发，Redis 没有对外认证；线上应另行配置私网、认证/TLS及备份策略。
 
-短信供应商仍未选定，biz 没有生产发送适配器，验证码发送应返回 503；不能把依赖启动成功当成完整注册可用。前端跳转与登录业务也仍待实现。
+短信供应商仍未选定，biz 没有生产发送适配器，验证码发送应返回 503；不能把依赖启动成功当成完整注册可用。消费者密码登录、令牌刷新和退出可使用此覆盖文件验证，接口见 [auth](../backend/services/auth/README.md)；短信登录、权益同步与前端跳转仍待实现。

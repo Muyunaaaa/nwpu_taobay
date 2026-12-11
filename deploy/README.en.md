@@ -32,12 +32,13 @@ Linux-specific setup and production deployment are not yet documented.
 
 [Design §5.1/5.4.2 (pages 106–110)](../docs/网上商城系统--概要设计说明书.pdf#page=106) calls for Redis, Feign, biz SMS and a Meituan Leaf ID service. `compose.registration.yaml` adds Redis/Leaf and supplies service addresses, database settings and secrets for user/auth/biz. User waits for healthy dependencies. Product/gateway-only deployments do not need this override. Database fix PR #8 stays separate; the override also explicitly supplies the user database configuration needed for registration.
 
-Add three independent random values of at least 32 letters/digits to the existing `deploy/.env`. Never commit real values:
+Add four independent random values of at least 32 letters/digits to the existing `deploy/.env`. Never commit real values:
 
 ```dotenv
 LEAF_DB_PASSWORD=<leaf-database-password>
 REGISTRATION_SERVICE_TOKEN=<shared-registration-service-token>
 REGISTRATION_CODE_SECRET=<independent-code-hmac-secret>
+LOGIN_SERVICE_TOKEN=<independent-login-service-token>
 ```
 
 The local override fixes `LEAF_MEMBER_KEY` at `member`. Package the backend JARs as above, then run from the repository root:
@@ -63,4 +64,4 @@ The Leaf image downloads upstream commit `86a6441d263497b9f9ee321de13422b9c63f0c
 
 Local endpoints are Redis at `127.0.0.1:6379` and Leaf at `127.0.0.1:9115`. Redis uses AOF with synchronous writes and a dedicated volume retained by ordinary `down`. Do not use `down -v` to clean active verification-code data. This configuration is for local development and provides no external Redis authentication. Production needs separate private networking, authentication/TLS and backup configuration.
 
-No SMS provider has been selected and biz has no production sender adapter, so code sending must return 503. Healthy dependencies do not mean the complete registration flow is available. Frontend navigation and login behavior also remain unimplemented.
+No SMS provider has been selected and biz has no production sender adapter, so code sending must return 503. Healthy dependencies do not mean the complete registration flow is available. Shopper password login, token refresh and logout can be exercised with this override; see [auth](../backend/services/auth/README.en.md). SMS login, entitlement synchronization and frontend navigation remain pending.
