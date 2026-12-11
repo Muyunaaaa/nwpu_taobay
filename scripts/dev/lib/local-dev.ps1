@@ -1,4 +1,4 @@
-$Repo = Split-Path $PSScriptRoot -Parent
+$Repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $Backend = Join-Path $Repo 'backend'
 $EnvFile = Join-Path $Repo 'deploy/.env'
 $DbKeys = @{ user = 'USER_DB_PASSWORD'; auth = 'AUTH_DB_PASSWORD' }

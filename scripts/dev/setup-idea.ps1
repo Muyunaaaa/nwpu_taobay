@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param()
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'local-dev.ps1')
+. (Join-Path $PSScriptRoot 'lib/local-dev.ps1')
 $null = Initialize-LocalEnv
 $outDir = Join-Path $Repo '.idea/runConfigurations'
 [void][IO.Directory]::CreateDirectory($outDir)

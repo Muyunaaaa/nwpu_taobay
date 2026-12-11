@@ -22,8 +22,10 @@ java -jar services/product/target/product-service-0.0.1-SNAPSHOT.jar
 ## 服务内结构
 
 - src/main/java/com/nwpu/taobay/<模块名>：启动类所在根包，后续业务代码放在其子包内。
-- src/main/resources/application.yml：名称、端口与本地配置；测试不依赖数据库。
+- src/main/resources/application.yml：名称、端口与本地配置；auth、user 已配置 MySQL，运行时需要数据库密码与可用的数据库。
 - src/test/java：随机端口启动应用并检查 HTTP 健康状态。
+
+auth、user 测试通过 Testcontainers 各自启动临时 MySQL 8.4，需要可用的 Docker 兼容容器运行时，无需加载 deploy/.env。其他模块的现有测试不依赖数据库，详见[测试说明](../tests/README.md)。
 
 ## 网关
 

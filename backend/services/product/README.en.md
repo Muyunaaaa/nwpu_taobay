@@ -10,6 +10,41 @@ Product details, SPUs, SKUs, categories, brands, attributes, stock reservations,
 - Build from backend: `.\mvnw.cmd -pl services/product -am package`.
 - [Service ownership and pending contracts](../../../docs/service-map.en.md).
 
+## Product details (shopper interface #43)
+
+`GET /mall4cloud_product/ua/spu/prod_info?spuId=1001` supports guest access. `spuId` is a positive integer product ID. The JSON response contains `spuId` as a string, `name`, `description`, `images` (`main`, `details`, and `thumbnails`), and `skus`. Each SKU contains `skuId` as a string, `specs`, `price` in Chinese yuan, and `availableStock`.
+
+A published product returns `200`. A missing, malformed, or non-positive ID returns `400`. A missing or unpublished product returns `404`. Out-of-stock SKUs remain visible. The HTTP method, fields, and status codes define the first version of this API.
+
+### Using MySQL
+
+The `product-db` profile enables the dedicated `taobay_product` database. Flyway creates the product and SKU tables on startup. The API reads published products and their SKUs and returns the current price and available stock per SKU. The new database starts empty. Product entry, reviews, favorites, and promotions remain pending.
+
+Add `PRODUCT_DB_PASSWORD` to `deploy/.env` using a distinct value of at least 24 letters and digits. This configuration reuses the existing MySQL instance and data volume. Run from the repository root:
+
+```powershell
+.\backend\mvnw.cmd -f backend/pom.xml -pl services/product -am package
+$composeArgs = @('--env-file', 'deploy/.env', '-f', 'deploy/compose.yaml', '-f', 'deploy/compose.product.yaml')
+docker compose @composeArgs up -d --wait mysql
+docker compose @composeArgs exec -T mysql bash /docker-entrypoint-initdb.d/02-create-product.sh
+docker compose @composeArgs up -d --build --wait product
+```
+
+Run the initialization script explicitly for an existing MySQL volume. It can be rerun and preserves the existing account password. After enabling the database, run `curl.exe http://localhost:9114/actuator/health` to check the service and database connection. Product lookups return `404` until products have been entered.
+
+The database integration test starts a temporary MySQL instance with Testcontainers and inserts test products. Start Docker and run `.\backend\mvnw.cmd -f backend/pom.xml -pl services/product -am test`. Compose and `.env` are optional for this test.
+
+### Local demo
+
+When running the JAR directly, you can opt into in-memory demo data. The example image URLs are placeholders. Run from the repository root:
+
+```powershell
+.\backend\mvnw.cmd -f backend/pom.xml -pl services/product -am package
+java -jar backend/services/product/target/product-service-0.0.1-SNAPSHOT.jar --server.port=9116 --taobay.product.demo-data=true
+```
+
+Run `curl.exe -i "http://localhost:9116/mall4cloud_product/ua/spu/prod_info?spuId=1001"` in a second terminal. `9999` is an unknown product ID.
+
 ## Interface design records
 
 These are design entries, not claims of implementation. The specifications do not consistently declare HTTP methods. Addresses below preserve source spelling, ports and duplicate slashes. Identical paths can represent different operations. Source links open the original Chinese PDF pages.
