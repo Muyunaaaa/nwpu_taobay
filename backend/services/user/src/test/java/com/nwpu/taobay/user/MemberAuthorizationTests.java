@@ -109,6 +109,9 @@ class MemberAuthorizationTests {
         assertThat(profile(FIRST).getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
         authStatus = 200;
         for (String malformed : new String[]{"{}", "{\"active\":true,\"memberId\":null}",
+                "{\"active\":2,\"memberId\":\"10071\"}",
+                "{\"active\":\"true\",\"memberId\":\"10071\"}",
+                "{\"active\":true,\"memberId\":10071}",
                 "{\"active\":true,\"memberId\":\"-1\"}", "{\"active\":true,\"memberId\":\"overflow123\"}"}) {
             authResponse = malformed;
             assertThat(profile(FIRST).getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
