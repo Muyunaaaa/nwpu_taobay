@@ -41,13 +41,19 @@
 
 `session` 包含 `member: {memberId, membershipLevel, points}`、`loginTime`（Unix 秒）和 `channel`（由 User-Agent 判断 `MOBILE`/`WEB`）。ID 和积分以字符串返回。输入错误 400、密码错误或未注册 401（未注册有明确提示）、第五次连续错误及锁定期间 423、同一手机号正在校验时 429、依赖故障 503。成功密码校验清除连续错误；服务故障不累计错误。第五次错误起锁定 900 秒，期间正确密码也拒绝。这里遵循需求书的“连续 5 次错误锁定 15 分钟”；设计 §7 的“10 分钟内 5 次”示例不额外引入统计窗口。
 
-PDF 未限定令牌格式与有效期。当前补充契约采用 Redis 随机会话令牌，单次有效 15 分钟，刷新最多延续至首次登录后 24 小时。Redis 只存令牌 SHA-256 摘要与会话信息；Lua 原子刷新确保并发刷新只有一个成功。Spring Security 校验上述受保护接口，响应禁止缓存。当前并未为其他业务服务接入授权，也未实现权益状态模型、前端按来源跳转、短信登录及协议勾选页面；这不代表整个登录场景验收完成。
+PDF 未限定令牌格式与有效期。当前补充契约采用 Redis 随机会话令牌，单次有效 15 分钟，刷新最多延续至首次登录后 24 小时。Redis 只存令牌 SHA-256 摘要与会话信息；Lua 原子刷新确保并发刷新只有一个成功。Spring Security 校验上述受保护接口，响应禁止缓存。user 已接入消费者本人资料的会话校验；其他业务服务尚未接入授权，也未实现权益状态模型、前端按来源跳转、短信登录及协议勾选页面；这不代表整个登录场景验收完成。
 
 auth 数据库新增 Flyway `V1__create_member_login_audit.sql`。凭据通过后先写入时间、连接来源 IP、设备和渠道审计，再签发令牌；审计失败不签发。MySQL 与 Redis 无跨库事务，若后续令牌存储失败，审计仍保留为一次凭据验证记录。IP 取连接对端，不信任任意 `X-Forwarded-For`；经网关时记录网关地址，真实客户端 IP 的可信代理链配置仍待完成。
 
 新增独立 `LOGIN_SERVICE_TOKEN`，auth/user 共享，至少 32 字符，不复用注册密钥。user 的 `POST /internal/member-credentials/verify` 必须携带 `X-Login-Service-Token`，位于网关公开前缀外。`USER_URL` 默认 `http://localhost:9105`；Compose 覆盖文件会配置容器地址。密钥缺失时登录返回 503。Redis 连接超时为 2 秒、命令超时为 3 秒，存储故障返回 503，不能继续认证。
 
 `LoginFlowTests` 使用真实 MySQL/Redis 与凭据 HTTP 测试服务，覆盖锁定、成功重置、故障不计次、校验租约、审计失败、过期、并发刷新与退出；`CredentialEndpointTests` 验证真实 BCrypt 和禁用账号。项目级真实服务测试见 [tests](../../../tests/README.md)。
+
+### 供 user 调用的内部会话校验
+
+`POST /internal/member-sessions/introspect` 接收 `{"token":"<会员令牌>"}`，必须携带独立登录服务密钥对应的 `X-Login-Service-Token`。该路径不在网关公开前缀内，服务自身也检查密钥。有效会话返回 200 `{"active":true,"memberId":"..."}`；过期、撤销、已刷新或格式错误的令牌返回 200 `{"active":false,"memberId":null}`。密钥错误或未配置返回 403，Redis 故障返回 503。响应不缓存、不回显令牌，不输出令牌日志；DTO 字符串表示已脱敏。
+
+此为已有 Redis 会话的补充内部契约，不是通用 OAuth 授权服务器或完整 RFC 7662 端点。user 通过 Feign 实时调用，再检查自身会员账号状态与数据归属。auth 不向 user 分发 Redis 凭据，user 不跨库读取会话。刷新、退出与过期使用同一 Redis 状态，无认证结果缓存延迟。接口验证覆盖真实 Redis 的过期、刷新、退出、服务鉴权和存储故障。
 
 ## 接口原文对照
 
