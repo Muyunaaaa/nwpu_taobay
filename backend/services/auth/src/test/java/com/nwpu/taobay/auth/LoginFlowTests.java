@@ -218,6 +218,44 @@ class LoginFlowTests {
     }
 
     @Test
+    void internalSessionInspectionRequiresServiceSecretAndTracksRotationRevocationAndExpiry() throws Exception {
+        String first = json.readTree(login("Good123!").getBody()).path("accessToken").asText();
+        assertThat(inspect(first, null).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(inspect(first, "wrong-secret").getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        var active = inspect(first, TOKEN);
+        assertThat(active.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(active.getHeaders().getCacheControl()).contains("no-store");
+        assertThat(active.getBody()).contains("\"active\":true", "\"memberId\":\"10051\"")
+                .doesNotContain(first, "Good123!");
+        String second = json.readTree(authorized("/mall4cloud_auth/ua/token/refresh", first, HttpMethod.POST)
+                .getBody()).path("accessToken").asText();
+        assertThat(inspect(first, TOKEN).getBody()).contains("\"active\":false");
+        assertThat(inspect(second, TOKEN).getBody()).contains("\"active\":true");
+        authorized("/mall4cloud_auth/ua/login_out", second, HttpMethod.POST);
+        assertThat(inspect(second, TOKEN).getBody()).contains("\"active\":false");
+        String expiring = json.readTree(login("Good123!").getBody()).path("accessToken").asText();
+        redis.expire(sessionKey(expiring), Duration.ZERO);
+        assertThat(inspect(expiring, TOKEN).getBody()).contains("\"active\":false");
+        assertThat(inspect("invalid", TOKEN).getBody()).contains("\"active\":false");
+    }
+
+    @Test
+    void internalInspectionReportsStorageOutageWithoutClaimingTokenIsInactive() {
+        String token = "a".repeat(32) + "." + "b".repeat(64);
+        org.mockito.Mockito.doThrow(new org.springframework.security.oauth2.server.resource.introspection
+                .OAuth2IntrospectionException("test storage failure")).when(sessions).introspect(token);
+        assertThat(inspect(token, TOKEN).getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
+    private ResponseEntity<String> inspect(String token, String secret) {
+        var headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        if (secret != null) headers.set("X-Login-Service-Token", secret);
+        return http.exchange("/internal/member-sessions/introspect", HttpMethod.POST,
+                new HttpEntity<>(Map.of("token", token), headers), String.class);
+    }
+
+    @Test
     void validatesBeforeCallingUserAndRejectsMissingTokens() {
         assertThat(http.postForEntity("/mall4cloud_auth/ua/login", Map.of("phone", "123", "password", "x"),
                 String.class).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);

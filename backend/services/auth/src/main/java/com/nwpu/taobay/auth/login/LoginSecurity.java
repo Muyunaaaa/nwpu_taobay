@@ -34,7 +34,8 @@ public class LoginSecurity {
                         .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                         .requestMatchers(HttpMethod.POST, "/mall4cloud_auth/ua/login",
-                                "/mall4cloud_auth/ua/sms/send", "/internal/registration-codes/consume").permitAll()
+                                "/mall4cloud_auth/ua/sms/send", "/internal/registration-codes/consume",
+                                "/internal/member-sessions/introspect").permitAll()
                         .requestMatchers(HttpMethod.GET, "/mall4cloud_auth/a/session").hasRole("MEMBER")
                         .requestMatchers(HttpMethod.POST, "/mall4cloud_auth/ua/token/refresh",
                                 "/mall4cloud_auth/ua/login_out").hasRole("MEMBER")

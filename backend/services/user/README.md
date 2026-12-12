@@ -4,7 +4,7 @@
 
 职责：注册、个人资料、地区和收货地址。登录由 auth 提供；积分接口待补充设计。
 
-设计接口前缀：`/mall4cloud_user`。接口表中的代表路径或路径族：ua/user/register、user_addr、area/list。已实现注册后端接口；地址、地区等业务接口尚未实现。
+设计接口前缀：`/mall4cloud_user`。接口表中的代表路径或路径族：ua/user/register、user_addr、area/list。已实现注册后端与本人会员基础详情接口；地址、地区等业务接口尚未实现。
 
 - IDEA 入口：`com.nwpu.taobay.user.UserApplication`。
 - 默认端口：9105；可通过 `SERVER_PORT` 修改。
@@ -49,6 +49,26 @@ Flyway 迁移创建会员账号表，保存会员 ID、唯一手机号、BCrypt 
 ### 登录凭据内部接口
 
 `POST /internal/member-credentials/verify` 仅供 auth 调用，要求独立的 `LOGIN_SERVICE_TOKEN`（至少 32 字符）对应的 `X-Login-Service-Token` 请求头。校验 BCrypt 与账号启用状态，返回 `VALID`/`INVALID`/`UNREGISTERED` 及有效会员的 ID、等级、积分快照，不返回密码散列。网关不转发此内部路径；锁定、会话和审计属于 auth。详见 [auth 接口](../auth/README.md)。
+
+### 消费者会员接口的身份校验与本人资料
+
+依据[概要设计 §4.1.1 的会员详情接口（第 90 页）](../../../docs/网上商城系统--概要设计说明书.pdf#page=90)、§5.2 的服务间调用和[§7 的令牌验证及数据访问边界（第 116 页）](../../../docs/网上商城系统--概要设计说明书.pdf#page=116)，user 使用 Spring Security，通过 Feign 调用 auth 的内部会话校验。每次请求重新校验令牌与本地账号启用状态，不缓存验证结果，不读取 auth 数据库或直接访问其 Redis。
+
+`GET /mall4cloud_user/a/user/ma/user_detail_info` 必须携带 `Authorization: Bearer <token>`，只返回当前会员的 `memberId`、`phone`、`membershipLevel`、`points`、`createdAt`（ISO 8601 UTC）。ID 与积分为字符串。身份来自验证后的会话，忽略 `X-Member-Id`/`X-User-Id` 等外部身份头；接口不接受查询参数，传入 `memberId`、`userId` 等选择器返回 400。查询按会话会员 ID 和 `ACTIVE` 状态限定，返回数据库当前值，不返回密码散列。响应禁止缓存。
+
+原接口表写作 `/mall4cloud_user/a/user//ma/user_detail_info`，重复斜杠保留在下方原文对照；本实现采用上面的规范化单斜杠路径，不放宽 Spring Security 的路径防火墙。HTTP 方法与返回字段属于补充实现契约。当前表尚无头像、昵称或权益模型，因此此接口只提供已有会员基础资料，未实现资料编辑或完整个人中心。
+
+| 路径 | 当前访问规则 |
+|---|---|
+| `GET /actuator/health`，`POST /mall4cloud_user/ua/user/register` | 无需登录；注册仍执行原有格式、协议和验证码校验 |
+| `GET /mall4cloud_user/area/list`、`GET /mall4cloud_user/area/list_by_pid` | 公开路径预留，业务尚未实现，当前返回 404 |
+| `POST /internal/member-credentials/verify` | 服务密钥验证，保持原有规则，网关不转发 |
+| `/mall4cloud_user/a/**`、`/mall4cloud_user/user_addr` 及其子路径 | 必须验证消费者会话；本轮仅实现上述本人详情接口 |
+| 其他路径（包含商户 `/m/**`、平台 `/p/**`） | 默认拒绝；消费者令牌不授予商户或平台权限 |
+
+缺少、伪造、过期、已刷新或已退出的令牌返回 401；当前账号已禁用或删除也返回 401。有效消费者访问未授权路径返回 403。auth、Redis、服务认证配置或会员数据库故障返回 503，不能跳过校验。`AUTH_URL` 默认为 `http://localhost:9101`，`LOGIN_SERVICE_TOKEN` 复用 auth/user 已有的独立登录服务密钥（至少 32 字符），Feign 连接/读取超时为 2/3 秒，不自动重试或记录请求正文。直连 user 也执行相同规则；网关继续负责路由。
+
+这是消费者本人数据边界的增量，不替代设计中的完整 RBAC、按钮权限或其他业务服务授权。地址接口仍待实现，后续必须按已验证会员 ID 校验每条地址的归属。`MemberAuthorizationTests` 使用真实 MySQL 与 auth HTTP 测试服务验证两名会员隔离、伪造身份头、禁用/删除账号、默认拒绝和依赖故障。真实 auth/user/网关联调见 [tests](../../../tests/README.md)。
 
 ## 接口原文对照
 
