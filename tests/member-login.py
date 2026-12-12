@@ -8,7 +8,8 @@ import urllib.request
 import runpy
 from pathlib import Path
 
-healthy = runpy.run_path(str(Path(__file__).with_name("registration-infrastructure.py")))["healthy"]
+infra = Path(__file__).parent / "integration/registration/registration-infrastructure.py"
+healthy = runpy.run_path(str(infra))["healthy"]
 
 PHONE = "13800000041"
 SECOND_PHONE = "13800000042"
