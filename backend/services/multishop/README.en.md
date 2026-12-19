@@ -31,7 +31,7 @@ docker compose @composeArgs exec -T mysql bash /docker-entrypoint-initdb.d/03-cr
 docker compose @composeArgs up -d --build multishop
 ```
 
-Initialization is repeatable and preserves existing passwords/data; it creates no default administrator or staff. For direct startup, configure `SPRING_PROFILES_ACTIVE=shop-db`, `MULTISHOP_DB_URL/USERNAME/PASSWORD` and `LOGIN_SERVICE_TOKEN`. Tests use Testcontainers MySQL by default and cover shop boundaries, account rules, password changes, disabled/deleted accounts, uniqueness, atomic audits and internal endpoint authentication.
+Initialization is repeatable and preserves existing passwords/data; it creates no default administrator or staff. For direct startup, configure `SPRING_PROFILES_ACTIVE=shop-db`, `MULTISHOP_DB_URL/USERNAME/PASSWORD` and `LOGIN_SERVICE_TOKEN`. The test context pins an isolated Testcontainers MySQL datasource rather than inheriting external database environment variables. Tests cover shop boundaries, account rules, Unicode employee numbers, unchanged saves, password changes, disabled/deleted accounts, uniqueness, atomic audits and internal endpoint authentication.
 
 Next integration steps: auth merchant credential verification → slider verification required by the design → separate merchant sessions and RBAC → staff management and product writes. `ShopAccounts` is not an authorization service: callers must first verify permissions, shop ownership and roles. Shop enabled status and role assignments still require the shop/RBAC models. Only health checks and the service-secret-protected internal verification endpoint are exposed; other HTTP paths are denied by default. There is no external staff creation/update endpoint yet.
 

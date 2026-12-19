@@ -34,7 +34,7 @@ docker compose @composeArgs exec -T mysql bash /docker-entrypoint-initdb.d/03-cr
 docker compose @composeArgs up -d --build multishop
 ```
 
-初始化脚本可重复执行，保留已有账号密码与数据；不会创建默认管理员或员工。直启时设置 `SPRING_PROFILES_ACTIVE=shop-db`、`MULTISHOP_DB_URL/USERNAME/PASSWORD` 和 `LOGIN_SERVICE_TOKEN`。测试默认使用 Testcontainers MySQL，覆盖店铺边界、账号规则、密码更新、禁用/删除、唯一约束、审计原子性及内部接口认证。
+初始化脚本可重复执行，保留已有账号密码与数据；不会创建默认管理员或员工。直启时设置 `SPRING_PROFILES_ACTIVE=shop-db`、`MULTISHOP_DB_URL/USERNAME/PASSWORD` 和 `LOGIN_SERVICE_TOKEN`。测试上下文固定使用隔离的 Testcontainers MySQL，不继承外部数据库环境变量；覆盖店铺边界、账号规则、Unicode 编号、重复保存、密码更新、禁用/删除、唯一约束、审计原子性及内部接口认证。
 
 后续接入次序：auth 的商家账号密码校验 → 设计要求的滑块验证 → 独立的商家会话与 RBAC → 员工管理及商品写接口。`ShopAccounts` 不是权限服务，调用方必须先校验操作权限、店铺归属及角色；店铺启用状态和角色关联仍须与店铺/RBAC 模型一起接入。当前仅开放健康检查及受服务密钥保护的内部凭据接口，其余 HTTP 路径默认拒绝，尚无可由外部调用的员工创建/修改接口。
 

@@ -25,7 +25,8 @@ public class ShopAccounts {
             String avatar, String employeeNumber, String phone) {
         requireIds(actorId, shopId, staffId);
         if (nickname == null || nickname.isBlank() || avatar == null || avatar.isBlank()
-                || employeeNumber == null || employeeNumber.isBlank() || employeeNumber.length() > 255
+                || employeeNumber == null || employeeNumber.isBlank()
+                || employeeNumber.codePointCount(0, employeeNumber.length()) > 255
                 || phone == null || !phone.matches("1[3-9][0-9]{9}")) {
             throw new IllegalArgumentException("Valid staff profile fields are required");
         }
@@ -59,13 +60,18 @@ public class ShopAccounts {
         validateAccountText(username);
         if (password != null) validateAccountText(password);
         if (status != 0 && status != 1) throw new IllegalArgumentException("Status must be 0 or 1");
+        // Lock the scoped account before updating: affected-row counts may be zero for a valid no-op save.
+        var existing = jdbc.queryForList("""
+                SELECT a.staff_id FROM shop_staff_account a JOIN shop_staff s ON s.staff_id = a.staff_id
+                WHERE s.shop_id = ? AND s.staff_id = ? FOR UPDATE
+                """, Long.class, shopId, staffId);
+        if (existing.isEmpty()) throw new IllegalArgumentException("Staff account is unavailable in this shop");
         String hash = password == null ? null : passwords.encode(password);
-        int changed = jdbc.update("""
+        jdbc.update("""
                 UPDATE shop_staff_account a JOIN shop_staff s ON s.staff_id = a.staff_id
                 SET a.username = ?, a.password_hash = COALESCE(?, a.password_hash), a.status = ?
                 WHERE s.shop_id = ? AND s.staff_id = ?
                 """, username, hash, status, shopId, staffId);
-        requireChanged(changed);
         audit(actorId, shopId, staffId, "UPDATE_ACCOUNT",
                 "username=" + username + ";status=" + status + ";passwordChanged=" + (password != null));
     }

@@ -26,8 +26,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @ActiveProfiles("shop-db")
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "login.service-token=shop-credential-test-secret-at-least-32")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "login.service-token=shop-credential-test-secret-at-least-32",
+        "spring.datasource.url=jdbc:tc:mysql:8.4:///multishop_test?useAffectedRows=true",
+        "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
+        "spring.datasource.username=test",
+        "spring.datasource.password=test"})
 class ShopAccountsTests {
     private static final long STAFF = 9007199254740993L;
     private static final String SECRET = "shop-credential-test-secret-at-least-32";
@@ -95,6 +99,29 @@ class ShopAccountsTests {
         assertThat(accounts.verifyPassword("seller_2", "next_1")).isPresent();
         accounts.updateAccount(1, 101, STAFF, "seller_2", null, 0);
         assertThat(accounts.verifyPassword("seller_2", "next_1")).isEmpty();
+    }
+
+    @Test
+    void repeatedUnchangedSaveSucceedsWithAffectedRowCounting() {
+        staff(101, STAFF, "E01");
+        accounts.createAccount(1, 101, STAFF, "seller_1", "pass_1", 1);
+        // With useAffectedRows=true this JDBC update returns zero although the scoped account exists.
+        assertThat(jdbc.update("UPDATE shop_staff_account SET status = 1 WHERE staff_id = ?", STAFF)).isZero();
+        accounts.updateAccount(1, 101, STAFF, "seller_1", null, 1);
+        accounts.updateAccount(1, 101, STAFF, "seller_1", null, 1);
+        assertThat(accounts.verifyPassword("seller_1", "pass_1")).isPresent();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM shop_staff_audit WHERE action = 'UPDATE_ACCOUNT'",
+                Integer.class)).isEqualTo(2);
+    }
+
+    @Test
+    void countsSupplementaryUnicodeCharactersAsSingleEmployeeNumberCharacters() {
+        String number = "😀".repeat(255);
+        staff(101, STAFF, number);
+        assertThat(jdbc.queryForObject("SELECT CHAR_LENGTH(employee_number) FROM shop_staff WHERE staff_id = ?",
+                Integer.class, STAFF)).isEqualTo(255);
+        assertThatThrownBy(() -> staff(101, STAFF + 1, number + "😀"))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
