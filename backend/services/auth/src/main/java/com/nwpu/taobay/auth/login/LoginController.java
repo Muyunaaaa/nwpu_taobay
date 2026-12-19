@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.nwpu.taobay.auth.merchant.MerchantCaptchaController;
 import com.nwpu.taobay.auth.merchant.MerchantLogin;
 import com.nwpu.taobay.auth.merchant.MerchantSessions;
+import com.nwpu.taobay.auth.platform.PlatformLogin;
+import com.nwpu.taobay.auth.platform.PlatformSessions;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
@@ -18,10 +20,14 @@ public class LoginController {
     private final LoginService login;
     private final LoginSessions sessions;
 
+    private final PlatformLogin platformLogin;
+    private final PlatformSessions platformSessions;
     private final MerchantLogin merchantLogin;
     private final MerchantSessions merchantSessions;
 
-    public LoginController(LoginService login, LoginSessions sessions, MerchantLogin merchantLogin, MerchantSessions merchantSessions) {
+    public LoginController(LoginService login, LoginSessions sessions, MerchantLogin merchantLogin, MerchantSessions merchantSessions, PlatformLogin platformLogin, PlatformSessions platformSessions) {
+        this.platformLogin = platformLogin;
+        this.platformSessions = platformSessions;
         this.login = login;
         this.sessions = sessions;
         this.merchantLogin = merchantLogin;
@@ -32,6 +38,10 @@ public class LoginController {
     public Object login(@RequestBody JsonNode body, HttpServletRequest request) {
         String actorType = body.has("actorType") ? MerchantCaptchaController.text(body, "actorType") : "MEMBER";
         String password = MerchantCaptchaController.text(body, "password");
+        if ("PLATFORM".equals(actorType) && !body.has("phone")) {
+            return platformLogin.begin(MerchantCaptchaController.text(body, "username"), password,
+                    request.getRemoteAddr(), request.getHeader("User-Agent"));
+        }
         if ("MERCHANT".equals(actorType) && !body.has("phone")) {
             return merchantLogin.begin(MerchantCaptchaController.text(body, "username"), password,
                     request.getRemoteAddr(), request.getHeader("User-Agent"));
@@ -45,6 +55,7 @@ public class LoginController {
 
     @GetMapping("/mall4cloud_auth/a/session")
     public Object session(@AuthenticationPrincipal OAuth2AuthenticatedPrincipal principal) {
+        if (PlatformSessions.isPlatform(principal)) return PlatformSessions.view(principal);
         return MerchantSessions.isMerchant(principal) ? MerchantSessions.view(principal) : LoginSessions.view(principal);
     }
 
@@ -52,6 +63,7 @@ public class LoginController {
     public Object refresh(BearerTokenAuthentication authentication,
             @AuthenticationPrincipal OAuth2AuthenticatedPrincipal principal) {
         try {
+            if (PlatformSessions.isPlatform(principal)) return platformSessions.refresh(authentication.getToken().getTokenValue(), principal);
             return MerchantSessions.isMerchant(principal)
                     ? merchantSessions.refresh(authentication.getToken().getTokenValue(), principal)
                     : sessions.refresh(authentication.getToken().getTokenValue(), principal);
@@ -62,7 +74,8 @@ public class LoginController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void logout(@AuthenticationPrincipal OAuth2AuthenticatedPrincipal principal) {
         try {
-            if (MerchantSessions.isMerchant(principal)) merchantSessions.revoke(principal);
+            if (PlatformSessions.isPlatform(principal)) platformSessions.revoke(principal);
+            else if (MerchantSessions.isMerchant(principal)) merchantSessions.revoke(principal);
             else sessions.revoke(principal);
         }
         catch (DataAccessException failure) { throw unavailable(); }

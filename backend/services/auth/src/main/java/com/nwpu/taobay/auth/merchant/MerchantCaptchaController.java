@@ -1,6 +1,7 @@
 package com.nwpu.taobay.auth.merchant;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.nwpu.taobay.auth.platform.PlatformLogin;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -10,17 +11,24 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 public class MerchantCaptchaController {
     private final MerchantLogin login;
-    public MerchantCaptchaController(MerchantLogin login) { this.login = login; }
+    private final PlatformLogin platform;
+    public MerchantCaptchaController(MerchantLogin login, PlatformLogin platform) { this.login = login; this.platform = platform; }
+    private static boolean platform(JsonNode body) {
+        String actor = body.has("actorType") ? text(body, "actorType") : "MERCHANT";
+        if (!actor.equals("MERCHANT") && !actor.equals("PLATFORM")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        return actor.equals("PLATFORM");
+    }
 
     @PostMapping("/mall4cloud_auth/ua/captcha/get")
-    public MerchantLogin.Captcha get(@RequestBody JsonNode body) {
-        return login.get(text(body, "loginTicket"));
+    public Object get(@RequestBody JsonNode body) {
+        return platform(body) ? platform.get(text(body, "loginTicket")) : login.get(text(body, "loginTicket"));
     }
 
     @PostMapping("/mall4cloud_auth/ua/captcha/check")
-    public MerchantSessions.Token check(@RequestBody JsonNode body) {
+    public Object check(@RequestBody JsonNode body) {
         if (!body.path("track").isObject()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-        return login.check(text(body, "verificationTicket"), body.path("track"));
+        return platform(body) ? platform.check(text(body, "verificationTicket"), body.path("track"))
+                : login.check(text(body, "verificationTicket"), body.path("track"));
     }
 
     public static String text(JsonNode body, String field) {
