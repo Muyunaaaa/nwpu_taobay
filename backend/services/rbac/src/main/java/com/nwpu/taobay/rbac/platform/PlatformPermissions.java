@@ -9,10 +9,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -227,7 +230,11 @@ WITH RECURSIVE visible AS (
             db.update("INSERT INTO platform_role_menu VALUES (?,?)", role.roleId(), id);
         for (String id : resources)
             db.update("INSERT INTO platform_role_resource VALUES (?,?)", role.roleId(), id);
-        audit(actor.staffId(), update ? "ROLE_UPDATE" : "ROLE_CREATE", role.roleId(), role);
+        audit(
+                actor.staffId(),
+                update ? "ROLE_UPDATE" : "ROLE_CREATE",
+                role.roleId(),
+                new Role(role.roleId(), role.name(), role.remark(), menus, resources));
     }
 
     private void exists(String roleId) {
@@ -260,17 +267,70 @@ WITH RECURSIVE visible AS (
         PlatformIdentity.id(staffId);
         var selected = ids(roleIds);
         lock.acquire();
-        require(actor, "platform:staff:assign", "PUT", "/internal/platform-staff/roles");
+        ensureStaffAssignable(staffId);
+        var ownedResources = resources(actor);
+        if (ownedResources.stream()
+                .noneMatch(
+                        r ->
+                                r.permissionCode().equals("platform:staff:assign")
+                                        && r.httpMethod().equals("PUT")
+                                        && r.serverPath().equals("/internal/platform-staff/roles")))
+            throw new ResponseStatusException(FORBIDDEN);
+        var ownedMenuIds = new HashSet<>(menus(actor).stream().map(Menu::menuId).toList());
+        var ownedResourceIds =
+                new HashSet<>(ownedResources.stream().map(Resource::resourceId).toList());
         var before =
                 db.queryForList(
                         "SELECT role_id FROM platform_staff_role WHERE staff_id=? ORDER BY role_id",
                         String.class,
                         staffId);
-        var all = new HashSet<>(before);
-        all.addAll(selected);
-        for (String role : all) {
-            exists(role);
-            checkGrants(actor, grants(role, "menu"), grants(role, "resource"));
+        var affected = new HashSet<>(before);
+        affected.addAll(selected);
+        var affectedIds = new ArrayList<>(affected);
+        var named = new NamedParameterJdbcTemplate(db);
+        for (int offset = 0; offset < affectedIds.size(); offset += 500) {
+            var batch = affectedIds.subList(offset, Math.min(offset + 500, affectedIds.size()));
+            var parameters = Map.of("roles", batch);
+            if (named.queryForObject(
+                            "SELECT COUNT(*) FROM platform_role WHERE role_id IN (:roles)",
+                            parameters,
+                            Integer.class)
+                    != batch.size()) throw new ResponseStatusException(NOT_FOUND);
+            var roleMenus = new HashMap<String, HashSet<String>>();
+            named.query(
+                    "SELECT role_id,menu_id FROM platform_role_menu WHERE role_id IN (:roles)",
+                    parameters,
+                    (org.springframework.jdbc.core.RowCallbackHandler)
+                            row ->
+                                    roleMenus
+                                            .computeIfAbsent(
+                                                    row.getString("role_id"),
+                                                    ignored -> new HashSet<>())
+                                            .add(row.getString("menu_id")));
+            var roleResources = new HashMap<String, HashSet<String>>();
+            named.query(
+                    "SELECT role_id,resource_id FROM platform_role_resource WHERE role_id IN"
+                            + " (:roles)",
+                    parameters,
+                    (org.springframework.jdbc.core.RowCallbackHandler)
+                            row ->
+                                    roleResources
+                                            .computeIfAbsent(
+                                                    row.getString("role_id"),
+                                                    ignored -> new HashSet<>())
+                                            .add(row.getString("resource_id")));
+            for (String role : batch) {
+                var grantedMenus = roleMenus.getOrDefault(role, new HashSet<>());
+                var grantedResources = roleResources.getOrDefault(role, new HashSet<>());
+                if (!ownedMenuIds.containsAll(grantedMenus)
+                        || !ownedResourceIds.containsAll(grantedResources))
+                    throw new ResponseStatusException(
+                            FORBIDDEN, "Cannot delegate unowned permissions");
+                for (var resource : ownedResources)
+                    if (grantedResources.contains(resource.resourceId())
+                            && !grantedMenus.contains(resource.menuId()))
+                        throw new IllegalArgumentException("Resource requires its menu");
+            }
         }
         db.update("DELETE FROM platform_staff_role WHERE staff_id=?", staffId);
         for (String role : selected)
@@ -280,6 +340,17 @@ WITH RECURSIVE visible AS (
                 "STAFF_ROLES_REPLACE",
                 staffId,
                 Map.of("before", before, "after", selected));
+    }
+
+    /** Caller holds the platform lock, shared with permanent staff cleanup. */
+    void ensureStaffAssignable(String staffId) {
+        if (db.queryForObject(
+                        "SELECT COUNT(*) FROM platform_staff_tombstone WHERE staff_id=?",
+                        Integer.class,
+                        staffId)
+                > 0)
+            throw new ResponseStatusException(
+                    CONFLICT, "Platform staff has been permanently removed");
     }
 
     void audit(String operator, String action, String target, Object detail) {

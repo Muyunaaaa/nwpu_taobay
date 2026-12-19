@@ -8,6 +8,8 @@ management:
     web:
       exposure:
         include: health
+platform:
+  rbac-url: ${RBAC_URL:http://localhost:9102}
 login:
   service-token: ${LOGIN_SERVICE_TOKEN:}
 ---

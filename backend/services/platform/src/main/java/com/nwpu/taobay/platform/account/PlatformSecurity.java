@@ -33,7 +33,8 @@ public class PlatformSecurity {
                                         .requestMatchers(
                                                 HttpMethod.POST,
                                                 "/internal/platform-accounts/verify",
-                                                "/internal/platform-accounts/inspect")
+                                                "/internal/platform-accounts/inspect",
+                                                "/internal/platform-staff/exists")
                                         .permitAll()
                                         .anyRequest()
                                         .denyAll())

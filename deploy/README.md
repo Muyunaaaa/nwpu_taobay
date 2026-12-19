@@ -104,3 +104,5 @@ docker compose @platformArgs ps
 ```
 
 已有 MySQL 数据卷必须显式运行初始化脚本；新卷会按文件顺序执行。脚本保留既有数据库账号密码，不删除或重建共享数据卷。Flyway 创建平台员工、账号及审计表；不会生成默认平台员工、账号、密码、角色或授权。初始配置须由受信流程完成操作员认证、精确授权、Leaf 业务 ID 分配及员工存在性校验，不能仅传入 operatorId 视为授权。详见 [platform](../backend/services/platform/README.md#平台员工账号基础platform-db)、[auth](../backend/services/auth/README.md#平台密码后滑块登录) 与 [RBAC](../backend/services/rbac/README.md#平台权限基础内部校验与可信-java-配置)。平台公开员工 CRUD、共享管理路由分流及完整平台目录 HTTP 管理仍待接入。健康检查不证明登录和授权业务验收完成。
+
+平台覆盖文件配置 platform 的 `RBAC_URL=http://rbac:9102`，以及 rbac/auth 的 `PLATFORM_URL=http://platform:9112`；platform、auth、rbac 共用登录服务密钥。platform Flyway V2 增加删除 outbox，RBAC Flyway V3 增加员工墓碑。清理 worker 默认启用，首次及每轮间隔 10000 ms、每批最多 50 条（`platform.staff-cleanup-scheduling-enabled`、`platform.staff-cleanup-delay-ms`；对应环境变量 `PLATFORM_STAFF_CLEANUP_SCHEDULING_ENABLED`、`PLATFORM_STAFF_CLEANUP_DELAY_MS`）。关闭调度会将待办保留在库中。避免循环 `depends_on`，RBAC 暂不可用由持久化异步重试衔接；账号删除先提交，远程权限清理后完成，仅严格 `cleaned:true` 才移除待办。需保持两服务可达且调度启用以最终完成。清理只删除员工角色关联，不删除角色，也不代表公开员工 CRUD 完成；以上属于补充部署与可靠性契约。

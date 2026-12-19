@@ -45,7 +45,7 @@ class PlatformPermissionsTests {
     @Autowired PlatformPermissions permissions;
     @Autowired PlatformPermissionCatalog catalog;
     @Autowired PlatformAuthentication authentication;
-    @Autowired JdbcTemplate db;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean JdbcTemplate db;
     @Autowired TestRestTemplate http;
     @Autowired ObjectMapper json;
     @MockitoBean PlatformSessionsClient sessions;
@@ -57,6 +57,7 @@ class PlatformPermissionsTests {
         for (String table :
                 List.of(
                         "platform_staff_role",
+                        "platform_staff_tombstone",
                         "platform_role_resource",
                         "platform_role_menu",
                         "platform_role",
@@ -445,5 +446,134 @@ class PlatformPermissionsTests {
                 .containsExactly("1", "2");
         assertThat(permissions.menus(new PlatformIdentity("1002", "1")).get(1).parentId())
                 .isEqualTo("1");
+    }
+
+    @Test
+    void roleAuditRecordsNormalizedPersistedGrants() throws Exception {
+        var duplicate =
+                new PlatformPermissions.Role(
+                        "202", "Duplicate", "", List.of("1", "1"), List.of("15", "15"));
+        permissions.saveRole(operator, duplicate, false);
+        JsonNode created =
+                json.readTree(
+                        db.queryForObject(
+                                "SELECT detail FROM platform_permission_audit WHERE"
+                                        + " action='ROLE_CREATE' AND target_id=202",
+                                String.class));
+        assertThat(created.path("menuIds").size()).isEqualTo(1);
+        assertThat(created.path("resourceIds").size()).isEqualTo(1);
+        permissions.saveRole(operator, duplicate, true);
+        JsonNode updated =
+                json.readTree(
+                        db.queryForObject(
+                                "SELECT detail FROM platform_permission_audit WHERE"
+                                        + " action='ROLE_UPDATE' AND target_id=202",
+                                String.class));
+        assertThat(updated.path("resourceIds").size()).isEqualTo(1);
+        catalog.provisionRole(
+                "9001",
+                "1003",
+                new PlatformPermissions.Role(
+                        "203", "Provision duplicate", "", List.of("1", "1"), List.of("15", "15")));
+        JsonNode provisioned =
+                json.readTree(
+                        db.queryForObject(
+                                "SELECT detail FROM platform_permission_audit WHERE"
+                                        + " action='ROLE_PROVISION' AND target_id=203",
+                                String.class));
+        assertThat(provisioned.at("/role/menuIds").size()).isEqualTo(1);
+        assertThat(provisioned.at("/role/resourceIds").size()).isEqualTo(1);
+    }
+
+    @Test
+    void batchedAssignmentReadsActorPermissionsOnceAndChecksBothOldAndNewGrants() {
+        var roles = new java.util.ArrayList<String>();
+        for (int n = 202; n < 222; n++) {
+            String id = "" + n;
+            roles.add(id);
+            permissions.saveRole(
+                    operator,
+                    new PlatformPermissions.Role(
+                            id, "Batch " + id, "", List.of("1"), List.of("15")),
+                    false);
+        }
+        org.mockito.Mockito.clearInvocations(db);
+        permissions.assign(operator, "1002", roles);
+        var batchQueries =
+                org.mockito.Mockito.mockingDetails(db).getInvocations().stream()
+                        .filter(
+                                i ->
+                                        i.getMethod().getName().equals("query")
+                                                && i.getArguments().length > 0
+                                                && i.getArgument(0)
+                                                        instanceof
+                                                        org.springframework.jdbc.core.SqlProvider)
+                        .map(
+                                i ->
+                                        ((org.springframework.jdbc.core.SqlProvider)
+                                                        i.getArgument(0))
+                                                .getSql())
+                        .distinct()
+                        .filter(sql -> sql.contains("role_id IN ("))
+                        .toList();
+        assertThat(batchQueries).hasSize(3);
+        var actorReads =
+                org.mockito.Mockito.mockingDetails(db).getInvocations().stream()
+                        .filter(
+                                i ->
+                                        i.getMethod().getName().equals("query")
+                                                && i.getMethod().getParameterTypes().length == 3
+                                                && i.getMethod().getParameterTypes()[1]
+                                                        == org.springframework.jdbc.core.RowMapper
+                                                                .class)
+                        .map(i -> (String) i.getArgument(0))
+                        .filter(
+                                sql ->
+                                        sql.contains("SELECT DISTINCT r.*")
+                                                || sql.contains("WITH RECURSIVE visible"))
+                        .toList();
+        assertThat(actorReads).hasSize(2);
+        assertThat(
+                        db.queryForObject(
+                                "SELECT COUNT(*) FROM platform_staff_role WHERE staff_id=1002",
+                                Integer.class))
+                .isEqualTo(20);
+        permissions.assign(operator, "1002", List.of());
+        assertThat(permissions.resources(new PlatformIdentity("1002", "1"))).isEmpty();
+    }
+
+    @Test
+    void tombstonesRejectAssignmentAndTrustedProvisioningWithoutNewAudit() {
+        db.update("INSERT INTO platform_staff_tombstone(staff_id) VALUES (?)", "1002");
+        int auditCount =
+                db.queryForObject("SELECT COUNT(*) FROM platform_permission_audit", Integer.class);
+        assertThatThrownBy(() -> permissions.assign(operator, "1002", List.of("201")))
+                .isInstanceOfSatisfying(
+                        ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode().value()).isEqualTo(409));
+        assertThatThrownBy(
+                        () ->
+                                catalog.provisionRole(
+                                        "9001",
+                                        "1002",
+                                        new PlatformPermissions.Role(
+                                                "202", "Removed", "", List.of("1"), List.of("15"))))
+                .isInstanceOfSatisfying(
+                        ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode().value()).isEqualTo(409));
+        assertThat(
+                        db.queryForObject(
+                                "SELECT COUNT(*) FROM platform_staff_role WHERE staff_id=1002",
+                                Integer.class))
+                .isZero();
+        assertThat(
+                        db.queryForObject(
+                                "SELECT COUNT(*) FROM platform_role WHERE role_id=202",
+                                Integer.class))
+                .isZero();
+        assertThat(
+                        db.queryForObject(
+                                "SELECT COUNT(*) FROM platform_permission_audit", Integer.class))
+                .isEqualTo(auditCount);
     }
 }
