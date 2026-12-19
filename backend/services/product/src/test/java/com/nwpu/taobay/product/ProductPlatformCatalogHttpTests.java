@@ -54,7 +54,7 @@ class ProductPlatformCatalogHttpTests {
         db.update("DELETE FROM product_catalog_audit WHERE staff_id IN (9801,9802)");
         db.update(
                 "DELETE FROM product_brand_category WHERE category_id=98101 OR brand_id IN"
-                    + " (98201,98202,98203)");
+                        + " (98201,98202,98203)");
         db.update("DELETE FROM product_brand WHERE brand_id IN (98201,98202,98203)");
         db.update("DELETE FROM product_category WHERE category_id=98101");
         db.update(
@@ -96,6 +96,58 @@ class ProductPlatformCatalogHttpTests {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getBody().path("attrId").isTextual()).isTrue();
         return response.getBody().path("attrId").textValue();
+    }
+
+    @Test
+    void importantBasicAttributeUsesIndependentStrictBooleanMarker() {
+        String id = createBasic();
+        assertThat(
+                        request(HttpMethod.GET, "?attrId=" + id, null, "platform", "PLATFORM")
+                                .getBody()
+                                .path("required")
+                                .booleanValue())
+                .isFalse();
+        var body = new java.util.HashMap<String, Object>();
+        body.put("attrId", id);
+        body.put("name", "Important");
+        body.put("categoryIds", List.of("98101"));
+        body.put("required", true);
+        assertThat(request(HttpMethod.PUT, "", body, "platform", "PLATFORM").getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        var saved =
+                request(HttpMethod.GET, "?attrId=" + id, null, "platform", "PLATFORM").getBody();
+        assertThat(saved.path("required").booleanValue()).isTrue();
+        assertThat(saved.path("searchType").intValue()).isZero();
+        assertThat(
+                        request(
+                                        HttpMethod.GET,
+                                        "/get_attrs_by_category_id?categoryId=98101",
+                                        null,
+                                        "merchant",
+                                        null)
+                                .getBody()
+                                .get(0)
+                                .path("required")
+                                .booleanValue())
+                .isTrue();
+        for (Object bad : List.of("true", 1, List.of(), Map.of())) {
+            body.put("required", bad);
+            assertThat(request(HttpMethod.PUT, "", body, "platform", "PLATFORM").getStatusCode())
+                    .isEqualTo(HttpStatus.BAD_REQUEST);
+        }
+        body.put("required", null);
+        assertThat(request(HttpMethod.PUT, "", body, "platform", "PLATFORM").getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        body.put("required", true);
+        body.put("attrType", 0);
+        assertThat(request(HttpMethod.PUT, "", body, "platform", "PLATFORM").getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(
+                        request(HttpMethod.GET, "?attrId=" + id, null, "platform", "PLATFORM")
+                                .getBody()
+                                .path("required")
+                                .booleanValue())
+                .isTrue();
     }
 
     @Test
