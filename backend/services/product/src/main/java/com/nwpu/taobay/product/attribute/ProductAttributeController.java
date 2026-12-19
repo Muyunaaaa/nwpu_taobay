@@ -67,16 +67,20 @@ class ProductAttributeController {
     @PostMapping(BASE)
     Object create(
             @RequestHeader(value = "Authorization", required = false) String auth,
-            @RequestBody JsonNode body) {
+            @RequestBody JsonNode body,
+            @RequestParam MultiValueMap<String, String> query) {
         var actor = access.require(auth, "product:attr:create", "POST", BASE);
+        query(query, Set.of());
         return java.util.Map.of("attrId", attributes.create(actor, input(body, false)));
     }
 
     @PutMapping(BASE)
     void update(
             @RequestHeader(value = "Authorization", required = false) String auth,
-            @RequestBody JsonNode body) {
+            @RequestBody JsonNode body,
+            @RequestParam MultiValueMap<String, String> query) {
         var actor = access.require(auth, "product:attr:update", "PUT", BASE);
+        query(query, Set.of());
         var input = input(body, true);
         attributes.update(actor, body.path("attrId").textValue(), input);
     }

@@ -77,7 +77,7 @@ java -jar backend/services/product/target/product-service-0.0.1-SNAPSHOT.jar --s
 
 分类返回 `categoryId`、`shopId`、`parentId`（根为 `"0"`）、`name`、`image`、`icon`、`sortOrder`、`status`、`level`、字符串数组 `path` 及 `effectiveStatus`。名称必填且最多 255 个 Unicode 字符，图片必填，图标可选，图片/图标地址各最多 2048 个字符；排序非负、默认 1。同级按排序及 ID 排序。根 level=0，子节点为父节点+1，路径包含本节点。新分类 status=1；普通编辑拒绝 `status`，状态只走专门接口。创建/编辑还拒绝 `shopId`、`scope`、`level`、`path`、`effectiveStatus`，创建拒绝传入 `categoryId`。
 
-父节点必须属于同一店铺或同一平台域，拒绝自环及移动到后代；有子节点的分类暂不允许改变父节点（409），避免留下错误子孙路径。删除存在子节点或被商品引用的分类返回 409。跨店铺访问或目标不存在返回 404；格式/长度/分页错误返回 400。类别层数按商家需求支持多级，平台预置最多三级。`effectiveStatus` 是补充字段：本节点或祖先下架时为 0，子节点自己的 `status` 不被批量改写。
+父节点必须属于同一店铺或同一平台域，拒绝自环及移动到后代；有子节点的分类暂不允许改变父节点（409），避免留下错误子孙路径。删除存在子节点或被商品引用的分类返回 409。跨店铺访问或目标不存在返回 404；格式/长度/分页错误返回 400。类别层数按商家需求支持多级；为保证树响应可序列化，补充技术上限为 32 层（level 0–31），创建和移动均校验；平台预置最多三级。`effectiveStatus` 是补充字段：本节点或祖先下架时为 0，子节点自己的 `status` 不被批量改写。
 
 分类下架在同一事务中把当前分类及后代分类下已绑定商品的 `published` 设为 false，并记录影响数量；把商品分类移动到已下架祖先下同样下架对应商品。分类重新上架不自动恢复商品，需要后续商品操作/审核流程决定。该恢复策略、有子节点拒绝移动以及被引用时拒绝删除属于保守实现约定，原文未逐项规定。旧商品没有明确店铺/分类归属时不会被推测绑定。`ProductCategories.provisionPlatform` 提供可信 Java 预置入口，调用方负责平台操作员认证授权；平台身份、分类 HTTP CRUD 尚未完成，商家不能借此修改平台目录。
 
@@ -115,9 +115,9 @@ docker compose @catalogArgs exec -T mysql bash /docker-entrypoint-initdb.d/06-in
 docker compose @catalogArgs up -d --build leaf product
 ```
 
-首次发号或写入之前必须完成上述初始化；脚本不会创建默认商家、角色或目录数据。商家登录/授权及 RBAC 基础部署参见相应服务 README。本地 Podman、Java 17 与独立 MySQL 8.4/Redis 下，全后端 `verify` 144 项测试通过（商品模块 38 项），无失败或跳过；其中 HTTP 协议测试调用实际 Feign 客户端，上游使用隔离 fixture。Leaf 初始化脚本已验证初始水位、恢复提高及重复运行不降低水位，六份 Compose 覆盖合并通过。完整真实跨服务联调另行验收。
+首次发号或写入之前必须完成上述初始化；脚本不会创建默认商家、角色或目录数据。商家登录/授权及 RBAC 基础部署参见相应服务 README。本地 Podman、Java 17 与独立 MySQL 8.4/Redis 下，全后端 `verify` 151 项测试通过（商品模块 45 项），无失败或跳过；其中 HTTP 协议测试调用实际 Feign 客户端，上游使用隔离 fixture。Leaf 初始化脚本已验证初始水位、恢复提高及重复运行不降低水位，六份 Compose 覆盖合并通过。真实商品→RBAC→auth→multishop 与 Leaf 联调已通过，覆盖 CRUD、跨店和会员隔离、独立查询权限、即时撤权及真实 SQL 审计失败回滚。
 
-商品发布与编辑、品牌、商品管理列表、价格从元转分及新商品库存规则仍待实现。管理列表按原文属于 search 的 `/mall4cloud_search/m/search/page`，不新增 `/spu/page`。最低销售价原文命名冲突、违规下架/审核状态、重上架规则及 SKU 引用规则须在下一增量明确并保留原文来源。
+商品发布与编辑、品牌、商品管理列表、价格从元转分及新商品库存规则仍待实现。已确认的补充业务约定：新商品保存成功后直接上架；违规下架后的重新上架仍需申请，不以新商品规则绕过该流程。管理列表按原文属于 search 的 `/mall4cloud_search/m/search/page`，不新增 `/spu/page`。最低销售价原文命名冲突、违规下架/审核状态、重上架规则及 SKU 引用规则须在下一增量明确并保留原文来源。
 
 ## 接口原文对照
 

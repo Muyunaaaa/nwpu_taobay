@@ -15,12 +15,14 @@ import com.nwpu.taobay.product.common.ProductIds;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -67,14 +69,9 @@ public class ProductCategories {
 
     public record CategoryPage(List<Category> records, long total, int page, int size) {}
 
-    private static final String SELECT_CATEGORY =
-            """
-            SELECT c.*, NOT EXISTS (
-                SELECT 1 FROM product_category a
-                WHERE a.shop_id=c.shop_id AND a.status=0
-                  AND JSON_CONTAINS(c.path, JSON_QUOTE(CAST(a.category_id AS CHAR)))
-            ) AS effective_status FROM product_category c
-            """;
+    // Supplemental technical bound keeps nested HTTP serialization and traversal bounded.
+    private static final int MAX_SHOP_DEPTH = 32;
+    private static final String SELECT_CATEGORY = "SELECT c.* FROM product_category c";
 
     private RowMapper<Category> categoryRow() {
         return (r, n) ->
@@ -89,7 +86,7 @@ public class ProductCategories {
                         r.getInt("status"),
                         r.getInt("level"),
                         readPath(r.getString("path")),
-                        r.getInt("effective_status"));
+                        r.getInt("status"));
     }
 
     private List<String> readPath(String path) {
@@ -141,7 +138,7 @@ public class ProductCategories {
                         shop,
                         id);
         if (rows.isEmpty()) throw new ResponseStatusException(NOT_FOUND, "Category not found");
-        return rows.get(0);
+        return effective(shop, rows).get(0);
     }
 
     @Transactional(readOnly = true)
@@ -168,12 +165,63 @@ public class ProductCategories {
         var children = new HashMap<String, List<Category>>();
         for (var row : rows)
             children.computeIfAbsent(row.parentId(), ignored -> new ArrayList<>()).add(row);
-        return subtrees("0", children);
+        return subtrees("0", children, 1, 0);
     }
 
-    private List<CategoryTree> subtrees(String parent, Map<String, List<Category>> children) {
+    private static Category withEffective(Category category, int effective) {
+        return new Category(
+                category.categoryId(),
+                category.shopId(),
+                category.parentId(),
+                category.name(),
+                category.image(),
+                category.icon(),
+                category.sortOrder(),
+                category.status(),
+                category.level(),
+                category.path(),
+                effective);
+    }
+
+    private List<CategoryTree> subtrees(
+            String parent, Map<String, List<Category>> children, int ancestorStatus, int depth) {
+        if (depth >= MAX_SHOP_DEPTH && !children.getOrDefault(parent, List.of()).isEmpty())
+            throw new ResponseStatusException(
+                    org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                    "Stored category depth exceeds technical limit");
         return children.getOrDefault(parent, List.of()).stream()
-                .map(c -> new CategoryTree(c, subtrees(c.categoryId(), children)))
+                .map(
+                        c -> {
+                            int effective = ancestorStatus * c.status();
+                            return new CategoryTree(
+                                    withEffective(c, effective),
+                                    subtrees(c.categoryId(), children, effective, depth + 1));
+                        })
+                .toList();
+    }
+
+    private List<Category> effective(String shop, List<Category> selected) {
+        if (selected.isEmpty()) return List.of();
+        var ancestorIds = new HashSet<String>();
+        for (var category : selected) ancestorIds.addAll(category.path());
+        var disabled = new HashSet<String>();
+        var ancestors = new ArrayList<>(ancestorIds);
+        var named = new NamedParameterJdbcTemplate(db);
+        for (int offset = 0; offset < ancestors.size(); offset += 500) {
+            disabled.addAll(
+                    named.queryForList(
+                            "SELECT category_id FROM product_category WHERE shop_id=:shop AND"
+                                    + " category_id IN (:ids) AND status=0",
+                            Map.of(
+                                    "shop",
+                                    shop,
+                                    "ids",
+                                    ancestors.subList(
+                                            offset, Math.min(offset + 500, ancestors.size()))),
+                            String.class));
+        }
+        return selected.stream()
+                .map(c -> withEffective(c, c.path().stream().anyMatch(disabled::contains) ? 0 : 1))
                 .toList();
     }
 
@@ -200,7 +248,7 @@ public class ProductCategories {
                         parent,
                         size,
                         (long) (page - 1) * size);
-        return new CategoryPage(rows, total, page, size);
+        return new CategoryPage(effective(shop, rows), total, page, size);
     }
 
     private List<String> hierarchy(String shop, String parentId, String categoryId) {
@@ -213,6 +261,8 @@ public class ProductCategories {
             path.addAll(parent.path());
         }
         path.add(categoryId);
+        if (path.size() > MAX_SHOP_DEPTH)
+            throw invalid("Categories have at most 32 levels (technical limit)");
         return path;
     }
 
@@ -227,8 +277,8 @@ public class ProductCategories {
     @Transactional
     public Category create(ProductActor actor, CategoryInput input) {
         validate(input);
-        lock.acquire(actor.shopId());
         String categoryId = id(ids.next("category"));
+        lock.acquire(actor.shopId());
         return insert(
                 actor.shopId(),
                 categoryId,
@@ -366,8 +416,8 @@ public class ProductCategories {
     public Category provisionPlatform(String operatorId, CategoryInput input) {
         id(operatorId);
         validate(input);
-        lock.acquire("0");
         String categoryId = id(ids.next("category"));
+        lock.acquire("0");
         return insert(
                 "0",
                 categoryId,
