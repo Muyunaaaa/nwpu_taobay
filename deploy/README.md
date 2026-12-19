@@ -87,7 +87,7 @@ docker compose @composeArgs ps
 
 已有 MySQL 数据卷须显式执行上述 multishop 初始化；已有数据库密码不会被脚本改写。直启 auth 时配置 `MULTISHOP_URL`（默认 `http://localhost:9103`）、Redis、auth 数据库及共享 `LOGIN_SERVICE_TOKEN`，其余注册配置沿用前文。服务健康只证明依赖启动，不证明登录流程验收完成。
 
-滑块由 Tianai Captcha 1.5.6 生成与验证，缓存放在 Redis，支持跨 auth 节点。可用 `MERCHANT_CAPTCHA_BACKGROUND_RESOURCES`（`merchant.captcha.background-resources`）指定逗号分隔的 `classpath:` / `file:` 背景资源，默认使用依赖内置素材；自定义文件须挂载到 auth 容器可读路径。两阶段 ticket 共用密码通过后 120 秒总期限，失败需重新密码认证，无生产跳过滑块开关。商家身份不自动授予按钮权限，已实现的商家权限与部署见 [RBAC 服务说明](../backend/services/rbac/README.md#商家权限基础已实现)；外部员工管理、店铺启用状态模型及商品写接口仍待接入。
+滑块由 Tianai Captcha 1.5.6 生成与验证，缓存放在 Redis，支持跨 auth 节点。可用 `MERCHANT_CAPTCHA_BACKGROUND_RESOURCES`（`merchant.captcha.background-resources`）指定逗号分隔的 `classpath:` / `file:` 背景资源，默认使用依赖内置素材；自定义文件须挂载到 auth 容器可读路径。两阶段 ticket 共用密码通过后 120 秒总期限，失败需重新密码认证，无生产跳过滑块开关。商家身份不自动授予按钮权限，已实现的商家权限与部署见 [RBAC 服务说明](../backend/services/rbac/README.md#商家权限基础已实现)；外部员工管理、店铺启用状态模型及商品发布接口仍待接入；已实现的商品目录写入见下方平台商品目录说明。
 
 ## 平台身份基础（可选覆盖配置）
 
@@ -103,6 +103,14 @@ docker compose @platformArgs up -d --build platform auth rbac
 docker compose @platformArgs ps
 ```
 
-已有 MySQL 数据卷必须显式运行初始化脚本；新卷会按文件顺序执行。脚本保留既有数据库账号密码，不删除或重建共享数据卷。Flyway 创建平台员工、账号及审计表；不会生成默认平台员工、账号、密码、角色或授权。初始配置须由受信流程完成操作员认证、精确授权、Leaf 业务 ID 分配及员工存在性校验，不能仅传入 operatorId 视为授权。详见 [platform](../backend/services/platform/README.md#平台员工账号基础platform-db)、[auth](../backend/services/auth/README.md#平台密码后滑块登录) 与 [RBAC](../backend/services/rbac/README.md#平台权限基础内部校验与可信-java-配置)。平台公开员工 CRUD、共享管理路由分流及完整平台目录 HTTP 管理仍待接入。健康检查不证明登录和授权业务验收完成。
+已有 MySQL 数据卷必须显式运行初始化脚本；新卷会按文件顺序执行。脚本保留既有数据库账号密码，不删除或重建共享数据卷。Flyway 创建平台员工、账号及审计表；不会生成默认平台员工、账号、密码、角色或授权。初始配置须由受信流程完成操作员认证、精确授权、Leaf 业务 ID 分配及员工存在性校验，不能仅传入 operatorId 视为授权。详见 [platform](../backend/services/platform/README.md#平台员工账号基础platform-db)、[auth](../backend/services/auth/README.md#平台密码后滑块登录) 与 [RBAC](../backend/services/rbac/README.md#平台权限基础内部校验与可信-java-配置)。平台公开员工 CRUD、角色及菜单等管理 HTTP 接口仍待接入。健康检查不证明登录和授权业务验收完成。
 
 平台覆盖文件配置 platform 的 `RBAC_URL=http://rbac:9102`，以及 rbac/auth 的 `PLATFORM_URL=http://platform:9112`；platform、auth、rbac 共用登录服务密钥。platform Flyway V2 增加删除 outbox，RBAC Flyway V3 增加员工墓碑。清理 worker 默认启用，首次及每轮间隔 10000 ms、每批最多 50 条（`platform.staff-cleanup-scheduling-enabled`、`platform.staff-cleanup-delay-ms`；对应环境变量 `PLATFORM_STAFF_CLEANUP_SCHEDULING_ENABLED`、`PLATFORM_STAFF_CLEANUP_DELAY_MS`）。关闭调度会将待办保留在库中。避免循环 `depends_on`，RBAC 暂不可用由持久化异步重试衔接；账号删除先提交，远程权限清理后完成，仅严格 `cleaned:true` 才移除待办。需保持两服务可达且调度启用以最终完成。清理只删除员工角色关联，不删除角色，也不代表公开员工 CRUD 完成；以上属于补充部署与可靠性契约。
+
+## 平台商品目录（可选覆盖配置）
+
+按 `compose.yaml` → `compose.product.yaml` → `compose.registration.yaml` → `compose.multishop.yaml` → `compose.rbac.yaml` → `compose.catalog.yaml` → `compose.platform.yaml` 顺序叠加，先准备各独立库密码及共享登录服务密钥。catalog 覆盖为 MySQL 设置 `PRODUCT_CATALOG_ENABLED=true`，为 product 设置 `RBAC_URL`、`LEAF_URL`、`LOGIN_SERVICE_TOKEN`；platform 覆盖接通 auth/RBAC 到平台账号服务。平台身份与精确目录权限须经可信 RBAC 流程配置，不创建默认管理员或自动授权。
+
+已有 MySQL 卷先按各原有脚本初始化所需数据库，再停止**所有商品写入方与 Leaf**（包括其他 Leaf 发号调用方），使用完整覆盖组合在 MySQL 容器中依次执行 `/docker-entrypoint-initdb.d/06-init-product-catalog-leaf.sh`、`/docker-entrypoint-initdb.d/08-init-platform-product-leaf.sh`，随后重启 Leaf/product。命令见[商品部署说明](../backend/services/product/README.md#部署与迁移)。08 增加 `product_brand`（最低水位 5000000、步长 1000），并按平台属性已有 ID 提升 `product_attr`；06 同时覆盖商家属性，两者均保留更高水位、不重置号段。两脚本都要求目录启用标志，否则直接退出、不执行初始化。新卷按文件名顺序运行。product 启动时 Flyway V7–V9 创建平台属性/品牌、分类关联及品牌状态请求去重表。V9 保留按员工/key 记录的首次完整响应，无自动过期；删除品牌不清除重试历史。品牌状态调用须提供合法 `Idempotency-Key`，同一操作重试复用 key，新操作使用新 key，详见商品接口说明。勿删除共享卷，重新初始化前后不可沿用 Leaf 缓存的旧号段。
+
+共用 admin 路径以 `X-Actor-Type: PLATFORM` 选择平台，该补充分域契约仍要求真实平台令牌及独立精确权限；品牌管理直接使用 `/mall4cloud_product/platform/brand`。接口与限制见[平台目录说明](../backend/services/product/README.md#平台商品目录product-db)；此部署不代表商品发布、消费者品牌 API 或前端完成。
