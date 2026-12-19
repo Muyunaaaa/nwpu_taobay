@@ -10,6 +10,31 @@ Shop onboarding, shop staff, featured searches and carousel images. Search queri
 - Build from backend: `.\mvnw.cmd -pl services/multishop -am package`.
 - [Service ownership and pending contracts](../../../docs/service-map.en.md).
 
+## Shop staff account foundation (shop-db)
+
+Based on [requirements §3.4.9 (pages 69–71)](../../../docs/网上商城系统--软件需求规格说明书.pdf#page=69), [design §3.4.10 (page 67)](../../../docs/网上商城系统--概要设计说明书.pdf#page=67), §5.2/5.4.2 and §7. This increment persists staff identity for merchant authentication and product management; complete staff management and merchant login remain pending.
+
+- Staff profiles and optional login accounts use separate tables. Profiles hold nickname, avatar, employee number, phone and shop ID. Employee numbers are unique within a shop. Callers supply positive shop and staff IDs; staff business IDs must come from Leaf rather than database auto-increment or random IDs.
+- Both merchant usernames and passwords follow the original rules: 4–16 ASCII letters, digits or underscores, not digits alone. Status is 1 (enabled, database default) or 0 (disabled). Disabled accounts cannot pass verification. Passwords use independently salted BCrypt hashes. A null password on update preserves the hash; an empty string is rejected. Platform password rules differ and must not reuse this model.
+- Every internal `ShopAccounts` write requires actor, shop and staff IDs. Account creation/update and staff deletion locate the target by both shop and staff ID. Writes and audit records share a MySQL transaction and roll back together. Audits record actor, target, time, action and account name/status without passwords or hashes. UUIDs identify technical audit records separately from Leaf business IDs.
+- `POST /internal/shop-credentials/verify` accepts `username` and `password`, guarded by `X-Login-Service-Token` matching `LOGIN_SERVICE_TOKEN` (at least 32 characters). Valid credentials return `{"status":"VALID","identity":{"staffId":"...","shopId":"..."}}`; wrong, missing or disabled accounts return `{"status":"INVALID","identity":null}`. Identity comes from the database, never client shop IDs, identity headers or member tokens. IDs are strings and responses prohibit caching. Missing/wrong service credentials return 403, malformed account fields 400, and database failures 503. The gateway does not route this internal path; use private networking/TLS.
+
+Supplemental implementation contracts, not individually specified by the PDFs: merchant usernames are unique and case-sensitive within the merchant account domain so username-only login resolves one shop identity; employee numbers have a database limit of 255 characters. Internal HTTP methods, DTOs, status codes, schema and audit technical IDs are also implementation contracts. Database constraints protect employee-number uniqueness; the internal component validates required fields and formats.
+
+Default configuration retains the service skeleton without a database connection. The `shop-db` profile enables the independent `taobay_multishop` database and Flyway V1. For the [Compose override](../../../deploy/compose.multishop.yaml), add an independent alphanumeric `MULTISHOP_DB_PASSWORD` of at least 24 characters and an independent `LOGIN_SERVICE_TOKEN` of at least 32 characters (to be shared with auth) to local `deploy/.env`. From the repository root:
+
+```powershell
+.\backend\mvnw.cmd -f backend/pom.xml -pl services/multishop -am package
+$composeArgs = @('--env-file', 'deploy/.env', '-f', 'deploy/compose.yaml', '-f', 'deploy/compose.multishop.yaml')
+docker compose @composeArgs up -d --wait mysql
+docker compose @composeArgs exec -T mysql bash /docker-entrypoint-initdb.d/03-create-multishop.sh
+docker compose @composeArgs up -d --build multishop
+```
+
+Initialization is repeatable and preserves existing passwords/data; it creates no default administrator or staff. For direct startup, configure `SPRING_PROFILES_ACTIVE=shop-db`, `MULTISHOP_DB_URL/USERNAME/PASSWORD` and `LOGIN_SERVICE_TOKEN`. Tests use Testcontainers MySQL by default and cover shop boundaries, account rules, password changes, disabled/deleted accounts, uniqueness, atomic audits and internal endpoint authentication.
+
+Next integration steps: auth merchant credential verification → slider verification required by the design → separate merchant sessions and RBAC → staff management and product writes. `ShopAccounts` is not an authorization service: callers must first verify permissions, shop ownership and roles. Shop enabled status and role assignments still require the shop/RBAC models. Only health checks and the service-secret-protected internal verification endpoint are exposed; other HTTP paths are denied by default. There is no external staff creation/update endpoint yet.
+
 ## Interface design records
 
 These are design entries, not claims of implementation. The specifications do not consistently declare HTTP methods. Addresses below preserve source spelling, ports and duplicate slashes. Identical paths can represent different operations. Source links open the original Chinese PDF pages.

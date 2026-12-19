@@ -13,6 +13,31 @@
 - [服务边界与待设计接口](../../../docs/service-map.md)。
 
 
+## 商家员工账号基础（shop-db）
+
+依据[需求 §3.4.9（第 69–71 页）](../../../docs/网上商城系统--软件需求规格说明书.pdf#page=69)、[设计 §3.4.10（第 67 页）](../../../docs/网上商城系统--概要设计说明书.pdf#page=67)、§5.2/5.4.2 与 §7。本增量为后台登录和商品管理提供员工身份持久化；尚未实现完整的员工管理或商家登录。
+
+- 员工档案与可选登录账号分表保存。档案包含昵称、头像、员工编号、联系电话和所属店铺；员工编号在同一店铺内唯一。员工、店铺 ID 由调用方提供正整数，员工业务 ID 应来自 Leaf，不使用数据库自增或随机 ID 替代。
+- 商家用户名与密码分别遵循原文：数字、字母、下划线，4–16 位，不能为纯数字。账号状态为 1（启用，数据库默认值）或 0（禁用）；禁用账号不能通过凭据验证。密码使用独立盐的 BCrypt 保存，编辑时 null 密码保留原值，空字符串不被接受。平台账号的密码规则不同，不复用此模型。
+- 内部写组件 `ShopAccounts` 的所有操作均要求 actor/shop/staff ID；账号创建、修改和员工删除按店铺及员工 ID 联合定位。写入与审计在同一 MySQL 事务中执行，审计失败全部回滚。日志保存操作人、目标、时间、操作类型及账号名/状态等内容，不保存密码或散列。审计技术记录使用 UUID，与业务 Leaf ID 分开。
+- `POST /internal/shop-credentials/verify` 接收 `username`、`password`，要求至少 32 字符的 `LOGIN_SERVICE_TOKEN` 对应的 `X-Login-Service-Token`。有效凭据返回 `{"status":"VALID","identity":{"staffId":"...","shopId":"..."}}`；错误、不存在或禁用均返回 `{"status":"INVALID","identity":null}`，不泄露散列。身份取自数据库，不信任请求的 shopId、身份头或会员令牌。ID 使用字符串，响应禁止缓存。密钥缺失或错误 403、格式错误 400、数据库故障 503。网关不转发该内部路径；服务间需私网/TLS。
+
+补充实现约定（原文未逐项定义）：商家登录名在商家账号域内唯一且区分大小写，保证仅输入用户名时能确定唯一店铺身份；员工编号的数据库上限为 255 个字符。内部接口的方法、DTO、状态码、表结构与审计技术 ID 也属于实现约定。员工编号唯一性由数据库约束保护，其他必填及格式规则由内部组件验证。
+
+默认配置保留服务骨架，不连接数据库；`shop-db` 配置启用独立的 `taobay_multishop` 数据库和 Flyway V1。使用[覆盖配置](../../../deploy/compose.multishop.yaml)时，在本地 `deploy/.env` 增加独立的至少 24 位字母和数字组成的 `MULTISHOP_DB_PASSWORD`，以及独立的至少 32 字符 `LOGIN_SERVICE_TOKEN`（后续与 auth 共享），然后从仓库根目录执行：
+
+```powershell
+.\backend\mvnw.cmd -f backend/pom.xml -pl services/multishop -am package
+$composeArgs = @('--env-file', 'deploy/.env', '-f', 'deploy/compose.yaml', '-f', 'deploy/compose.multishop.yaml')
+docker compose @composeArgs up -d --wait mysql
+docker compose @composeArgs exec -T mysql bash /docker-entrypoint-initdb.d/03-create-multishop.sh
+docker compose @composeArgs up -d --build multishop
+```
+
+初始化脚本可重复执行，保留已有账号密码与数据；不会创建默认管理员或员工。直启时设置 `SPRING_PROFILES_ACTIVE=shop-db`、`MULTISHOP_DB_URL/USERNAME/PASSWORD` 和 `LOGIN_SERVICE_TOKEN`。测试默认使用 Testcontainers MySQL，覆盖店铺边界、账号规则、密码更新、禁用/删除、唯一约束、审计原子性及内部接口认证。
+
+后续接入次序：auth 的商家账号密码校验 → 设计要求的滑块验证 → 独立的商家会话与 RBAC → 员工管理及商品写接口。`ShopAccounts` 不是权限服务，调用方必须先校验操作权限、店铺归属及角色；店铺启用状态和角色关联仍须与店铺/RBAC 模型一起接入。当前仅开放健康检查及受服务密钥保护的内部凭据接口，其余 HTTP 路径默认拒绝，尚无可由外部调用的员工创建/修改接口。
+
 ## 接口原文对照
 
 以下为两份文档的设计记录，不代表已经实现。按调用端和原表序号保留重复路径；地址仅合并排版空白，保留原文端口、拼写和重复斜杠。两表都未逐项声明 HTTP 方法。相关业务章节是场景对照，不替代接口契约。
