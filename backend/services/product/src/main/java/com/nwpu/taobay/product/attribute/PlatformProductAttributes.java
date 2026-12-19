@@ -55,7 +55,18 @@ public class PlatformProductAttributes {
             int attrType,
             int searchType,
             List<String> values,
-            List<String> categoryIds) {}
+            List<String> categoryIds,
+            boolean required) {
+        public Input(
+                String name,
+                String description,
+                int attrType,
+                int searchType,
+                List<String> values,
+                List<String> categoryIds) {
+            this(name, description, attrType, searchType, values, categoryIds, false);
+        }
+    }
 
     public record Attribute(
             String attrId,
@@ -66,6 +77,7 @@ public class PlatformProductAttributes {
             int searchType,
             List<String> values,
             List<String> categoryIds,
+            boolean required,
             Instant createdAt,
             Instant updatedAt) {}
 
@@ -109,8 +121,8 @@ public class PlatformProductAttributes {
         var rows =
                 db.query(
                         "SELECT a.* FROM product_platform_attr a JOIN"
-                            + " product_platform_attr_category c ON c.attr_id=a.attr_id WHERE"
-                            + " c.category_id=? AND a.attr_type=? ORDER BY a.attr_id",
+                                + " product_platform_attr_category c ON c.attr_id=a.attr_id WHERE"
+                                + " c.category_id=? AND a.attr_type=? ORDER BY a.attr_id",
                         this::map,
                         categoryId,
                         attrType);
@@ -126,14 +138,15 @@ public class PlatformProductAttributes {
         validateCategories(valid.categoryIds());
         db.update(
                 "INSERT INTO"
-                    + " product_platform_attr(attr_id,name,description,attr_type,search_type,values_json)"
-                    + " VALUES(?,?,?,?,?,?)",
+                    + " product_platform_attr(attr_id,name,description,attr_type,search_type,values_json,required_flag)"
+                    + " VALUES(?,?,?,?,?,?,?)",
                 attrId,
                 valid.name(),
                 valid.description(),
                 valid.attrType(),
                 valid.searchType(),
-                encode(valid.values()));
+                encode(valid.values()),
+                valid.required());
         replaceCategories(attrId, valid.categoryIds());
         audit.writePlatform(actor.staffId(), "PLATFORM_ATTR_CREATE", attrId, valid);
         return attrId;
@@ -147,13 +160,15 @@ public class PlatformProductAttributes {
         get(attrId);
         validateCategories(valid.categoryIds());
         db.update(
-                "UPDATE product_platform_attr SET name=?,description=?,attr_type=?,search_type=?,"
-                        + "values_json=?,updated_at=CURRENT_TIMESTAMP(6) WHERE attr_id=?",
+                "UPDATE product_platform_attr SET"
+                    + " name=?,description=?,attr_type=?,search_type=?,values_json=?,required_flag=?,updated_at=CURRENT_TIMESTAMP(6)"
+                    + " WHERE attr_id=?",
                 valid.name(),
                 valid.description(),
                 valid.attrType(),
                 valid.searchType(),
                 encode(valid.values()),
+                valid.required(),
                 attrId);
         replaceCategories(attrId, valid.categoryIds());
         audit.writePlatform(actor.staffId(), "PLATFORM_ATTR_UPDATE", attrId, valid);
@@ -164,6 +179,14 @@ public class PlatformProductAttributes {
         ProductAttributes.id(attrId);
         lock.acquire("0");
         var before = get(attrId);
+        if (db.queryForObject(
+                        "SELECT COUNT(*) FROM product_spu_attr_reference WHERE"
+                            + " attr_source='PLATFORM' AND attr_id=?",
+                        Long.class,
+                        attrId)
+                > 0)
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT, "Attribute is referenced by products");
         db.update("DELETE FROM product_platform_attr_category WHERE attr_id=?", attrId);
         db.update("DELETE FROM product_platform_attr WHERE attr_id=?", attrId);
         audit.writePlatform(actor.staffId(), "PLATFORM_ATTR_DELETE", attrId, before);
@@ -203,6 +226,8 @@ public class PlatformProductAttributes {
         type(input.searchType());
         if (input.attrType() == 0 && input.searchType() != 0)
             throw invalid("Search configuration is only available for basic attributes");
+        if (input.attrType() == 0 && input.required())
+            throw invalid("Required flag is only available for basic attributes");
         var values = new LinkedHashSet<String>();
         if (input.values() != null)
             for (String value : input.values()) {
@@ -226,7 +251,8 @@ public class PlatformProductAttributes {
                 input.attrType(),
                 input.searchType(),
                 List.copyOf(values),
-                List.copyOf(categories));
+                List.copyOf(categories),
+                input.required());
     }
 
     private static void type(int value) {
@@ -252,6 +278,7 @@ public class PlatformProductAttributes {
                     json.readValue(
                             row.getString("values_json"), new TypeReference<List<String>>() {}),
                     List.of(),
+                    row.getBoolean("required_flag"),
                     row.getTimestamp("created_at").toInstant(),
                     row.getTimestamp("updated_at").toInstant());
         } catch (JsonProcessingException failure) {
@@ -269,7 +296,7 @@ public class PlatformProductAttributes {
             var attrIds = batch.stream().map(Attribute::attrId).toList();
             named.query(
                     "SELECT attr_id,category_id FROM product_platform_attr_category WHERE attr_id"
-                        + " IN (:ids) ORDER BY attr_id,sort_order,category_id",
+                            + " IN (:ids) ORDER BY attr_id,sort_order,category_id",
                     Map.of("ids", attrIds),
                     (RowCallbackHandler)
                             row ->
@@ -293,6 +320,7 @@ public class PlatformProductAttributes {
                                         List.copyOf(
                                                 categories.getOrDefault(
                                                         attribute.attrId(), List.of())),
+                                        attribute.required(),
                                         attribute.createdAt(),
                                         attribute.updatedAt()))
                 .toList();

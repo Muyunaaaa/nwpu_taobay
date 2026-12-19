@@ -178,6 +178,7 @@ class ProductAttributeController {
                                 "values",
                                 "attrType",
                                 "searchType",
+                                "required",
                                 "categoryIds")
                         : Set.of(
                                 "name",
@@ -185,6 +186,7 @@ class ProductAttributeController {
                                 "values",
                                 "attrType",
                                 "searchType",
+                                "required",
                                 "categoryIds");
         body.fieldNames()
                 .forEachRemaining(
@@ -194,6 +196,7 @@ class ProductAttributeController {
                         });
         if (!body.path("name").isTextual()
                 || (body.has("description") && !body.path("description").isTextual())
+                || (body.has("required") && !body.path("required").isBoolean())
                 || (update && !body.path("attrId").isTextual()))
             throw ProductAttributes.invalid("Text attribute fields required");
         return new PlatformProductAttributes.Input(
@@ -202,7 +205,8 @@ class ProductAttributeController {
                 flag(body, "attrType", 1),
                 flag(body, "searchType", 0),
                 strings(body, "values"),
-                strings(body, "categoryIds"));
+                strings(body, "categoryIds"),
+                body.path("required").asBoolean(false));
     }
 
     private static int flag(JsonNode body, String key, int fallback) {

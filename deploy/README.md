@@ -87,7 +87,7 @@ docker compose @composeArgs ps
 
 已有 MySQL 数据卷须显式执行上述 multishop 初始化；已有数据库密码不会被脚本改写。直启 auth 时配置 `MULTISHOP_URL`（默认 `http://localhost:9103`）、Redis、auth 数据库及共享 `LOGIN_SERVICE_TOKEN`，其余注册配置沿用前文。服务健康只证明依赖启动，不证明登录流程验收完成。
 
-滑块由 Tianai Captcha 1.5.6 生成与验证，缓存放在 Redis，支持跨 auth 节点。可用 `MERCHANT_CAPTCHA_BACKGROUND_RESOURCES`（`merchant.captcha.background-resources`）指定逗号分隔的 `classpath:` / `file:` 背景资源，默认使用依赖内置素材；自定义文件须挂载到 auth 容器可读路径。两阶段 ticket 共用密码通过后 120 秒总期限，失败需重新密码认证，无生产跳过滑块开关。商家身份不自动授予按钮权限，已实现的商家权限与部署见 [RBAC 服务说明](../backend/services/rbac/README.md#商家权限基础已实现)；外部员工管理、店铺启用状态模型及商品发布接口仍待接入；已实现的商品目录写入见下方平台商品目录说明。
+滑块由 Tianai Captcha 1.5.6 生成与验证，缓存放在 Redis，支持跨 auth 节点。可用 `MERCHANT_CAPTCHA_BACKGROUND_RESOURCES`（`merchant.captcha.background-resources`）指定逗号分隔的 `classpath:` / `file:` 背景资源，默认使用依赖内置素材；自定义文件须挂载到 auth 容器可读路径。两阶段 ticket 共用密码通过后 120 秒总期限，失败需重新密码认证，无生产跳过滑块开关。商家身份不自动授予按钮权限，已实现的商家权限与部署见 [RBAC 服务说明](../backend/services/rbac/README.md#商家权限基础已实现)；外部员工管理及店铺启用状态模型仍待接入；商家商品录入/回读/编辑见下文，完整发布场景尚未完成；已实现的商品目录写入见下方平台商品目录说明。
 
 ## 平台身份基础（可选覆盖配置）
 
@@ -111,6 +111,12 @@ docker compose @platformArgs ps
 
 按 `compose.yaml` → `compose.product.yaml` → `compose.registration.yaml` → `compose.multishop.yaml` → `compose.rbac.yaml` → `compose.catalog.yaml` → `compose.platform.yaml` 顺序叠加，先准备各独立库密码及共享登录服务密钥。catalog 覆盖为 MySQL 设置 `PRODUCT_CATALOG_ENABLED=true`，为 product 设置 `RBAC_URL`、`LEAF_URL`、`LOGIN_SERVICE_TOKEN`；platform 覆盖接通 auth/RBAC 到平台账号服务。平台身份与精确目录权限须经可信 RBAC 流程配置，不创建默认管理员或自动授权。
 
-已有 MySQL 卷先按各原有脚本初始化所需数据库，再停止**所有商品写入方与 Leaf**（包括其他 Leaf 发号调用方），使用完整覆盖组合在 MySQL 容器中依次执行 `/docker-entrypoint-initdb.d/06-init-product-catalog-leaf.sh`、`/docker-entrypoint-initdb.d/08-init-platform-product-leaf.sh`，随后重启 Leaf/product。命令见[商品部署说明](../backend/services/product/README.md#部署与迁移)。08 增加 `product_brand`（最低水位 5000000、步长 1000），并按平台属性已有 ID 提升 `product_attr`；06 同时覆盖商家属性，两者均保留更高水位、不重置号段。两脚本都要求目录启用标志，否则直接退出、不执行初始化。新卷按文件名顺序运行。product 启动时 Flyway V7–V9 创建平台属性/品牌、分类关联及品牌状态请求去重表。V9 保留按员工/key 记录的首次完整响应，无自动过期；删除品牌不清除重试历史。品牌状态调用须提供合法 `Idempotency-Key`，同一操作重试复用 key，新操作使用新 key，详见商品接口说明。勿删除共享卷，重新初始化前后不可沿用 Leaf 缓存的旧号段。
+已有 MySQL 卷先按各原有脚本初始化所需数据库，再停止**所有商品写入方与 Leaf**（包括其他 Leaf 发号调用方），使用完整覆盖组合在 MySQL 容器中依次执行 `/docker-entrypoint-initdb.d/06-init-product-catalog-leaf.sh`、`/docker-entrypoint-initdb.d/08-init-platform-product-leaf.sh`、`/docker-entrypoint-initdb.d/09-init-product-publication-leaf.sh`，随后重启 Leaf/product。命令见[商品部署说明](../backend/services/product/README.md#部署与迁移)。08 增加 `product_brand`（最低水位 5000000、步长 1000），并按平台属性已有 ID 提升 `product_attr`；06 同时覆盖商家属性，两者均保留更高水位、不重置号段。三脚本都要求目录启用标志，否则直接退出、不执行初始化。新卷按文件名顺序运行。product 启动时 Flyway V7–V9 创建平台属性/品牌、分类关联及品牌状态请求去重表。V9 保留按员工/key 记录的首次完整响应，无自动过期；删除品牌不清除重试历史。品牌状态调用须提供合法 `Idempotency-Key`，同一操作重试复用 key，新操作使用新 key，详见商品接口说明。勿删除共享卷，重新初始化前后不可沿用 Leaf 缓存的旧号段。
 
 共用 admin 路径以 `X-Actor-Type: PLATFORM` 选择平台，该补充分域契约仍要求真实平台令牌及独立精确权限；品牌管理直接使用 `/mall4cloud_product/platform/brand`。接口与限制见[平台目录说明](../backend/services/product/README.md#平台商品目录product-db)；此部署不代表商品发布、消费者品牌 API 或前端完成。
+
+## 商家商品录入与编辑
+
+沿用上述商品/目录覆盖文件，SPU/SKU 首次发号前须完成 Leaf 初始化。停所有商品写入方与 Leaf，按 06→08→09 执行后重启。[09-init-product-publication-leaf.sh](../scripts/mysql/init/09-init-product-publication-leaf.sh) 要求 `PRODUCT_CATALOG_ENABLED=true`，按已有最大 ID 以上初始化 `product_spu`/`product_sku`，最低水位 6000000/7000000、步长 1000，不降低更高水位；新卷按文件顺序执行，不能在重新初始化后沿用 Leaf 旧缓存号段。
+
+Flyway V10 增加商品录入字段、属性引用及每 SKU 精确分，同时兼容既有元存储，旧记录新字段保持可空；V11 增加平台基本属性补充 `required` 标记，默认 false、独立于搜索标志，销售属性不得为 true。既有迁移不重写。须经可信 RBAC 流程配置绑定 `POST/GET/PUT /mall4cloud_product/admin/spu` 的商家 `product:spu:create/read/update` 资源、角色及员工关联，不创建默认授权、账号或商品。完整请求/回读及下架商品编辑规则见[商品契约](../backend/services/product/README.md#商家商品录入回读与编辑product-db)。新保存商品按用户确认直接上架，编辑保留状态；SPU 聚合最低价格命名待确认，搜索管理分页、完整发布场景及前端仍未完成。
