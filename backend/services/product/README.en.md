@@ -6,7 +6,7 @@ Product details, SPUs, SKUs, categories, brands, attributes, stock reservations,
 
 - Entry point in IDEA: `com.nwpu.taobay.product.ProductApplication`.
 - Default port: 9114 (override with SERVER_PORT).
-- Implemented: health checks, product detail queries, merchant categories/sales attributes and platform catalog management and merchant product entry/editing.
+- Implemented: health checks, product detail queries, merchant categories/sales attributes and platform catalog management, merchant product entry/editing and member cart foundations.
 - Build from backend: `.\mvnw.cmd -pl services/product -am package`.
 - [Service ownership and pending contracts](../../../docs/service-map.en.md).
 
@@ -206,6 +206,47 @@ Flyway V10 adds selling points, brand/sort, total stock, attribute snapshots/ref
 [09-init-product-publication-leaf.sh](../../../scripts/mysql/init/09-init-product-publication-leaf.sh), enabled by `PRODUCT_CATALOG_ENABLED=true`, initializes `product_spu`/`product_sku` from existing maximum ID+1, minimum 6000000/7000000 and step 1000, preserving higher watermarks. Existing installations must stop all product writers and Leaf, initialize 06→08→09, and restart without retaining Leaf's cached segments. No sample products or grants are created.
 
 SPU aggregate minimum prices, search management pagination, separate quick edits, violation review/re-listing applications, deletion/standalone publication-state endpoints, frontend and image uploads remain outside this increment. Management lists still belong to `/mall4cloud_search/m/search/page`; no `/spu/page` is added. See [test instructions](../../../tests/README.en.md).
+
+## Member cart foundation and SKU original-price quotes (product-db)
+
+Based on [requirements §3.3.6–9](../../../docs/网上商城系统--软件需求规格说明书.pdf#page=26), [design §3.3.6–9](../../../docs/网上商城系统--概要设计说明书.pdf#page=38) and user interface entries #30–37 (design page 88). This increment provides persistence, quantity changes, selection, deletion, counts, invalid-item reporting and current SKU original-price quotes; it does not complete order creation or discounted checkout. HTTP methods, DTOs, errors, delivery merging, idempotency, counting, selection, snapshots and money representation are supplemental contracts. Original records remain below.
+
+### Identity, paths and requests
+
+Paths are relative to `/mall4cloud_product/a/shop_cart` and require a real member `Authorization: Bearer <token>`. Every request, including idempotent replay, calls user's existing self-profile endpoint for live session and enabled-account validation. Member IDs come only from that result; clients cannot select member/shop identity, prices or totals. Merchant/platform tokens cannot substitute for members. Product does not access user's database. Dependency failures/malformed identities return 503; invalid/expired identities return 401.
+
+| Method and suffix | Request/result |
+|---|---|
+| `GET /info` | No query parameters; own cart grouped as `shops:[{shopId,items}]`; legacy unknown shops use `shopId:null`, without invented shop names |
+| `GET /amount_info` | No query parameters; quote selected items, returning `{items,selectedCount,originalAmountFen,pricingBasis:"ORIGINAL_PRICE"}` |
+| `POST /change_item` | ADD: `{action:"ADD",spuId,skuId,quantity,deliveryMethod}`; SET: `{action:"SET",cartItemId,quantity,deliveryMethod}`; returns `{cartItemId,quantity}` |
+| `POST /chek_items` | `{selected,cartItemIds:[...]}` or `{selected,all:true}`, mutually exclusive; persist selection and return a strict quote of current selected items; invalid items return 409 and roll back selection, retaining original `chek_items` spelling |
+| `DELETE /delete_item` | Body `{cartItemIds:[...]}`, nonempty and without duplicates, for single/batch deletion |
+| `DELETE /delete_all` | No body; clear only the current member's cart |
+| `GET /prod_count` | No query parameters; returns `{count,validCount}` as string quantity sums, not row counts |
+| `GET /expiry_prod_list` | No query parameters; `{items:[...]}` containing own currently invalid items/reasons, without automatic deletion |
+
+All IDs are positive integer strings; `quantity` must be a positive 32-bit integer; zero never deletes implicitly. Explicit deletion follows UI confirmation. ADD merges by member/SKU (a stable SKU represents the SPU/specification combination), rechecking live inventory against the merged quantity. SET assigns an absolute quantity to an existing owned item. `deliveryMethod` must explicitly be `EXPRESS`, `LOCAL` or `PICKUP`, without a default. The same SKU merges even with different delivery, adopting the current explicit delivery while preserving existing selection. New items default to selected true, persisted in the database. Batch operations validate every item's ownership first; absent/foreign items return 404 and roll back the whole batch.
+
+Only ADD requires `Idempotency-Key`, matching `[A-Za-z0-9._:-]{1,128}`. The member/key pair stores canonical input and the first `{cartItemId,quantity}` response. Identical replay returns that result without another addition or delivery change, even after product/cart-item deletion. Reusing a key for different input returns 409. New intentions require new keys; lost-response retries reuse the original. Replay still authenticates the current member. This supplemental contract prevents duplicate additions caused by network retries.
+
+All cart endpoints reject query parameters. Bodies reject unknown fields, duplicate JSON keys, trailing JSON and implicit coercion. Invalid formats/enums, repeated IDs or missing ADD keys return 400; unavailable products, insufficient stock, idempotency conflicts or invalid quotes return 409; absent/foreign cart items return 404; database failures return 503. Both DELETE endpoints return 200 with empty bodies.
+
+### Live validity, presentation and quotes
+
+Items retain presentation snapshots without SPU/SKU foreign keys blocking merchant deletion. Reads/quotes check current product existence, SKU existence and SPU association, publication state, stock and price. `info` includes `shops` and string `count`/`validCount`/`selectedCount`. Each item includes `cartItemId`, `spuId`, `skuId`, nullable `shopId`, `name`/`mainImage`/`specs` (attribute names to values), quantity, delivery, selection, `valid`, `invalidReason`, string-or-null `unitPriceFen`/`subtotalFen`, and integer-or-null `availableStock`. When both product and SKU exist and are correctly associated, name, main image, shop and specifications use current values; otherwise they fall back to presentation snapshots. Unit prices and stock are returned only for correctly associated SKUs, so `SKU_MISMATCH` never exposes another product’s price or inventory. Invalid items may display a trustworthy readable unit price, but `subtotalFen` is null. Snapshots never determine prices/inventory. `count` includes invalid quantities; `validCount` sums valid quantities; `selectedCount` sums selected quantities.
+
+Reasons are `PRODUCT_MISSING`, `SKU_MISSING`, `SKU_MISMATCH`, `UNPUBLISHED`, `INSUFFICIENT_STOCK`, `PRICE_UNAVAILABLE`. For legacy SKUs without `price_fen`, existing yuan prices are converted exactly to positive integer fen. Nonpositive or nonintegral-fen prices are unavailable rather than rounded or replaced with zero.
+
+Quotes multiply live SKU unit prices by quantities in integer fen and return monetary/aggregate quantity strings to preserve JavaScript precision, independently of SPU minimum-price naming. Any selected invalid item makes `amount_info` return 409 without silently omitting it. Empty selection returns zero count/original amount. `chek_items` calculates prices as described by the source, with supplemental persistent selection. Any currently selected invalid item returns 409 and rolls back selection changes in the same transaction. `amount_info` independently reads the current selected quote. Quotes do not reserve/decrement stock, create orders or invent discounts, points, shipping or payable totals. Order submission must revalidate current prices and stock.
+
+### Persistence, deployment and verification scope
+
+All cart responses use `Cache-Control: no-store`. Cart transactions use `READ_COMMITTED`; operations reading catalog state acquire member lock → global catalog lock → shop locks in ascending shop-ID order, avoiding stale snapshots established by pre-lock reads. This concurrency policy is supplemental.
+
+Flyway V12 adds `product_member_cart_lock`, `product_member_cart_item` and `product_member_cart_request` tables in product's database, serializing each member's mutations. Internal auto-increment cart-item IDs are returned as strings, without new Leaf tags or changes to existing business-ID initialization. Product deletion does not erase snapshots or first ADD responses. Display/count queries join current product data in bulk, and counts skip specification decoding. Batch selection/deletion validates all ownership before updating or deleting in batches of at most 500 items; any failure rolls back the whole operation. Product reaches user through `USER_URL` (local default `http://localhost:9105`, Compose `http://user:9105`); user still needs auth/database connectivity and the existing login secret. No default members/cart data are added.
+
+Use the existing product test commands; see [cart checks](../../../tests/README.en.md#member-cart-checks). Frontend login redirects/deletion confirmation, delivery fulfillment, promotions, coupons, shipping, points, invoices, addresses, orders and payment remain later work. This does not claim complete requirements §3.3.9 checkout.
 
 ## Interface design records
 
