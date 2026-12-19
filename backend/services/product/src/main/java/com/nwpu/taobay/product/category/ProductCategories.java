@@ -11,6 +11,7 @@ import com.nwpu.taobay.product.common.CatalogAudit;
 import com.nwpu.taobay.product.common.CatalogLock;
 import com.nwpu.taobay.product.common.ProductActor;
 import com.nwpu.taobay.product.common.ProductIds;
+import com.nwpu.taobay.product.common.ProductPlatformActor;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -152,6 +153,11 @@ public class ProductCategories {
     }
 
     @Transactional(readOnly = true)
+    public List<CategoryTree> shopCategoriesForPlatform(String shopId) {
+        return tree(id(shopId));
+    }
+
+    @Transactional(readOnly = true)
     public List<CategoryTree> platformCategories() {
         return tree("0");
     }
@@ -228,9 +234,17 @@ public class ProductCategories {
     @Transactional(readOnly = true)
     public CategoryPage children(
             ProductActor actor, String parentId, boolean platform, int page, int size) {
+        return childrenIn(platform ? "0" : actor.shopId(), parentId, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public CategoryPage platformChildren(String parentId, int page, int size) {
+        return childrenIn("0", parentId, page, size);
+    }
+
+    private CategoryPage childrenIn(String shop, String parentId, int page, int size) {
         if (page < 1 || size < 1 || size > 100) throw invalid("Invalid pagination");
         String parent = parent(parentId);
-        String shop = platform ? "0" : actor.shopId();
         if (parent != null) get(shop, parent);
         long total =
                 db.queryForObject(
@@ -315,15 +329,41 @@ public class ProductCategories {
 
     @Transactional
     public Category update(ProductActor actor, String categoryId, CategoryInput input) {
+        return updateIn(
+                actor.shopId(),
+                categoryId,
+                input,
+                detail -> audit.write(actor, "CATEGORY_UPDATE", categoryId, detail));
+    }
+
+    @Transactional
+    public Category updatePlatform(
+            ProductPlatformActor actor, String categoryId, CategoryInput input) {
+        return updateIn(
+                "0",
+                categoryId,
+                input,
+                detail ->
+                        audit.writePlatform(
+                                actor.staffId(), "PLATFORM_CATEGORY_UPDATE", categoryId, detail));
+    }
+
+    private Category updateIn(
+            String shop,
+            String categoryId,
+            CategoryInput input,
+            java.util.function.Consumer<Object> auditing) {
         id(categoryId);
         validate(input);
-        lock.acquire(actor.shopId());
-        var before = get(actor.shopId(), categoryId);
+        lock.acquire(shop);
+        var before = get(shop, categoryId);
         String parent = parent(input.parentId());
         if (!before.parentId().equals(parent == null ? "0" : parent)
-                && childCount(actor.shopId(), categoryId) > 0)
+                && childCount(shop, categoryId) > 0)
             throw new ResponseStatusException(CONFLICT, "Cannot move a category with children");
-        var path = hierarchy(actor.shopId(), parent, categoryId);
+        var path = hierarchy(shop, parent, categoryId);
+        if (shop.equals("0") && path.size() > 3)
+            throw invalid("Platform categories have at most three levels");
         db.update(
                 "UPDATE product_category SET"
                     + " parent_id=?,name=?,image=?,icon=?,sort_order=?,level=?,path=?,updated_at=CURRENT_TIMESTAMP(6)"
@@ -335,14 +375,11 @@ public class ProductCategories {
                 input.sortOrder(),
                 path.size() - 1,
                 pathJson(path),
-                actor.shopId(),
+                shop,
                 categoryId);
-        var after = get(actor.shopId(), categoryId);
-        int unpublished = after.effectiveStatus() == 0 ? unpublish(actor.shopId(), categoryId) : 0;
-        audit.write(
-                actor,
-                "CATEGORY_UPDATE",
-                categoryId,
+        var after = get(shop, categoryId);
+        int unpublished = after.effectiveStatus() == 0 ? unpublish(shop, categoryId) : 0;
+        auditing.accept(
                 Map.of("before", before, "after", after, "unpublishedProducts", unpublished));
         return after;
     }
@@ -397,8 +434,75 @@ public class ProductCategories {
         return after;
     }
 
+    @Transactional(readOnly = true)
+    public Category findPlatform(String categoryId) {
+        return get("0", id(categoryId));
+    }
+
+    @Transactional
+    public Category createPlatform(ProductPlatformActor actor, CategoryInput input) {
+        return provisionPlatform(actor.staffId(), input);
+    }
+
+    @Transactional
+    public void deletePlatform(ProductPlatformActor actor, String categoryId) {
+        id(categoryId);
+        lock.acquire("0");
+        var before = get("0", categoryId);
+        if (childCount("0", categoryId) > 0)
+            throw new ResponseStatusException(CONFLICT, "Category has children");
+        if (db.queryForObject(
+                                "SELECT COUNT(*) FROM product_spu WHERE platform_category_id=?",
+                                Long.class,
+                                categoryId)
+                        > 0
+                || db.queryForObject(
+                                "SELECT COUNT(*) FROM product_platform_attr_category WHERE"
+                                    + " category_id=?",
+                                Long.class,
+                                categoryId)
+                        > 0
+                || db.queryForObject(
+                                "SELECT COUNT(*) FROM product_brand_category WHERE category_id=?",
+                                Long.class,
+                                categoryId)
+                        > 0) throw new ResponseStatusException(CONFLICT, "Category is referenced");
+        db.update("DELETE FROM product_category WHERE shop_id=0 AND category_id=?", categoryId);
+        audit.writePlatform(actor.staffId(), "PLATFORM_CATEGORY_DELETE", categoryId, before);
+    }
+
+    @Transactional
+    public Category statusPlatform(ProductPlatformActor actor, String categoryId, int status) {
+        id(categoryId);
+        if (status != 0 && status != 1) throw invalid("Status must be 0 or 1");
+        lock.acquire("0");
+        var before = get("0", categoryId);
+        db.update(
+                "UPDATE product_category SET status=?,updated_at=CURRENT_TIMESTAMP(6) WHERE"
+                    + " shop_id=0 AND category_id=?",
+                status,
+                categoryId);
+        int unpublished = status == 0 ? unpublish("0", categoryId) : 0;
+        var after = get("0", categoryId);
+        audit.writePlatform(
+                actor.staffId(),
+                "PLATFORM_CATEGORY_STATUS",
+                categoryId,
+                Map.of("before", before, "after", after, "unpublishedProducts", unpublished));
+        return after;
+    }
+
     private int unpublish(String shop, String ancestorId) {
-        // Stored paths contain the node and every ancestor. Scope is checked on both sides.
+        // Platform categories bind products across shops; shop categories remain tenant scoped.
+        if (shop.equals("0"))
+            return db.update(
+                    """
+                    UPDATE product_spu p JOIN product_category c
+                      ON c.shop_id=0 AND c.category_id=p.platform_category_id
+                    SET p.published=FALSE
+                    WHERE p.published=TRUE AND JSON_CONTAINS(c.path, JSON_QUOTE(?))
+                    """,
+                    ancestorId);
         return db.update(
                 """
                 UPDATE product_spu p JOIN product_category c

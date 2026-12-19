@@ -115,5 +115,7 @@ class ProductAuthorizationContractTests {
         assertThat(LEAF_PATH.get()).isEqualTo("/api/segment/get/product_category");
         assertThat(ids.next("attr")).isEqualTo("9007199254740993");
         assertThat(LEAF_PATH.get()).isEqualTo("/api/segment/get/product_attr");
+        assertThat(ids.next("brand")).isEqualTo("9007199254740993");
+        assertThat(LEAF_PATH.get()).isEqualTo("/api/segment/get/product_brand");
     }
 }
