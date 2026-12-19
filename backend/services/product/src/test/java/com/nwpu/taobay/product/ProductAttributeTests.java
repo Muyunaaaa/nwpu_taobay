@@ -34,6 +34,9 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 @ActiveProfiles("product-db")
@@ -186,7 +189,7 @@ class ProductAttributeTests {
     private void rejectAudit(String action) {
         db.execute(
                 "ALTER TABLE product_catalog_audit ADD CONSTRAINT reject_attr_audit CHECK(action <>"
-                    + " '"
+                        + " '"
                         + action
                         + "')");
     }
@@ -279,6 +282,59 @@ class ProductAttributeTests {
                                 "SELECT COUNT(*) FROM product_catalog_audit WHERE shop_id=91",
                                 Integer.class))
                 .isEqualTo(3);
+    }
+
+    @Test
+    void rejectsQueryParametersOnWritesWithoutChangingStoredAttributes() {
+        String id = attributes.create(A, input("Color", "Red"));
+        var create = Map.of("name", "Injected", "values", List.of("Blue"));
+        var update = Map.of("attrId", id, "name", "Injected", "values", List.of("Blue"));
+        for (String query : List.of("?shopId=92", "?name=a&name=b", "?attrId=" + id)) {
+            assertThat(request(HttpMethod.POST, BASE + query, create, "merchant-a").getStatusCode())
+                    .isEqualTo(HttpStatus.BAD_REQUEST);
+            assertThat(request(HttpMethod.PUT, BASE + query, update, "merchant-a").getStatusCode())
+                    .isEqualTo(HttpStatus.BAD_REQUEST);
+        }
+        assertThat(attributes.shopAttributes(A)).hasSize(1);
+        assertThat(attributes.get(A, id).name()).isEqualTo("Color");
+        assertThat(
+                        db.queryForObject(
+                                "SELECT COUNT(*) FROM product_catalog_audit WHERE shop_id=91",
+                                Integer.class))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void slowLeafAllocationDoesNotHoldShopLockAgainstExistingAttributeWrites() throws Exception {
+        String id = attributes.create(A, input("Color", "Red"));
+        var allocating = new CountDownLatch(1);
+        var releaseLeaf = new CountDownLatch(1);
+        doAnswer(
+                        call -> {
+                            allocating.countDown();
+                            if (!releaseLeaf.await(10, TimeUnit.SECONDS))
+                                throw new IllegalStateException("Leaf fixture timed out");
+                            return "9007199254740994";
+                        })
+                .when(ids)
+                .next("attr");
+        var executor = Executors.newFixedThreadPool(2);
+        var create = executor.submit(() -> attributes.create(A, input("Size", "M")));
+        try {
+            assertThat(allocating.await(5, TimeUnit.SECONDS)).isTrue();
+            var update = executor.submit(() -> attributes.update(A, id, input("Shade", "Blue")));
+            // Leaf is deliberately still blocked: a write using the same real MySQL tenant lock
+            // must finish.
+            update.get(3, TimeUnit.SECONDS);
+            assertThat(create.isDone()).isFalse();
+            assertThat(attributes.get(A, id).name()).isEqualTo("Shade");
+            releaseLeaf.countDown();
+            assertThat(create.get(5, TimeUnit.SECONDS)).isEqualTo("9007199254740994");
+        } finally {
+            releaseLeaf.countDown();
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+        }
     }
 
     @Test

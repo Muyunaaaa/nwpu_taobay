@@ -442,4 +442,164 @@ class ProductCategoryTests {
             db.execute("ALTER TABLE product_catalog_audit DROP CHECK reject_category_create");
         }
     }
+
+    @Test
+    void boundsTreeDepthAndSerializesDeepestSupportedTree() {
+        var nodes = new java.util.ArrayList<ProductCategories.Category>();
+        var current = root();
+        nodes.add(current);
+        for (int depth = 1; depth < 32; depth++) {
+            current = categories.create(actor, input(current.categoryId(), "Level " + depth));
+            nodes.add(current);
+        }
+        String deepest = current.categoryId();
+        assertThatThrownBy(() -> categories.create(actor, input(deepest, "Too deep")))
+                .isInstanceOf(ResponseStatusException.class);
+        var movable = categories.create(actor, input("0", "Movable"));
+        assertThatThrownBy(
+                        () ->
+                                categories.update(
+                                        actor, movable.categoryId(), input(deepest, "Too deep")))
+                .isInstanceOf(ResponseStatusException.class);
+        var response =
+                http.getForEntity(
+                        "/mall4cloud_product/admin/category/shop_categories", JsonNode.class);
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        assertThat(nodes.get(31).level()).isEqualTo(31);
+        categories.status(actor, nodes.get(10).categoryId(), 0);
+        var tree = categories.shopCategories(actor).get(0);
+        for (int depth = 0; depth < 32; depth++) {
+            assertThat(tree.category().effectiveStatus()).isEqualTo(depth < 10 ? 1 : 0);
+            if (depth < 31) tree = tree.children().get(0);
+        }
+        assertThat(categories.find(actor, deepest).effectiveStatus()).isZero();
+        assertThat(
+                        categories
+                                .children(actor, nodes.get(30).categoryId(), false, 1, 10)
+                                .records()
+                                .get(0)
+                                .effectiveStatus())
+                .isZero();
+    }
+
+    @Test
+    void databaseReadFailureReturnsUnavailableWithoutLeakingSql() {
+        var category = root();
+        org.mockito.Mockito.doThrow(
+                        new org.springframework.dao.DataAccessResourceFailureException(
+                                "private SQL connection details"))
+                .when(observedDb)
+                .query(
+                        org.mockito.ArgumentMatchers.startsWith(
+                                "SELECT c.* FROM product_category c"),
+                        org.mockito.ArgumentMatchers
+                                .<org.springframework.jdbc.core.RowMapper<Object>>any(),
+                        org.mockito.ArgumentMatchers.any(Object[].class));
+        var response =
+                http.getForEntity(
+                        "/mall4cloud_product/admin/category?categoryId=" + category.categoryId(),
+                        String.class);
+        assertThat(response.getStatusCode().value()).isEqualTo(503);
+        assertThat(response.getBody() == null ? "" : response.getBody())
+                .doesNotContain("private SQL");
+    }
+
+    @Test
+    void treeReadsOnceAndSelectedReadsUseOnlyPrimaryKeyAncestors() {
+        var first = root();
+        var child = categories.create(actor, input(first.categoryId(), "Child"));
+        categories.status(actor, first.categoryId(), 0);
+        org.mockito.Mockito.clearInvocations(observedDb);
+        assertThat(
+                        categories
+                                .shopCategories(actor)
+                                .get(0)
+                                .children()
+                                .get(0)
+                                .category()
+                                .effectiveStatus())
+                .isZero();
+        var queries =
+                org.mockito.Mockito.mockingDetails(observedDb).getInvocations().stream()
+                        .filter(
+                                i ->
+                                        i.getMethod().getName().equals("query")
+                                                && i.getArguments().length == 3
+                                                && i.getArgument(0) instanceof String
+                                                && i.getMethod().getParameterTypes()[1]
+                                                        == org.springframework.jdbc.core.RowMapper
+                                                                .class)
+                        .map(i -> (String) i.getArgument(0))
+                        .filter(sql -> sql.startsWith("SELECT c.*"))
+                        .toList();
+        assertThat(queries)
+                .hasSize(1)
+                .allSatisfy(sql -> assertThat(sql).doesNotContain("JSON_CONTAINS", "NOT EXISTS"));
+        org.mockito.Mockito.clearInvocations(observedDb);
+        assertThat(categories.find(actor, child.categoryId()).effectiveStatus()).isZero();
+        var ancestorQueries =
+                org.mockito.Mockito.mockingDetails(observedDb).getInvocations().stream()
+                        .filter(
+                                i ->
+                                        i.getMethod().getName().equals("query")
+                                                && i.getArguments().length == 2
+                                                && i.getArgument(0)
+                                                        instanceof
+                                                        org.springframework.jdbc.core.SqlProvider
+                                                && i.getMethod().getParameterTypes()[1]
+                                                        == org.springframework.jdbc.core.RowMapper
+                                                                .class)
+                        .map(
+                                i ->
+                                        ((org.springframework.jdbc.core.SqlProvider)
+                                                        i.getArgument(0))
+                                                .getSql())
+                        .toList();
+        assertThat(ancestorQueries)
+                .hasSize(1)
+                .allSatisfy(
+                        sql ->
+                                assertThat(sql)
+                                        .contains("shop_id=? AND category_id IN (?, ?)")
+                                        .doesNotContain("JSON_CONTAINS"));
+    }
+
+    @Test
+    void allocatesLeafBeforeTakingShopLock() {
+        org.mockito.Mockito.clearInvocations(ids, observedDb);
+        root();
+        var order = org.mockito.Mockito.inOrder(ids, observedDb);
+        order.verify(ids).next("category");
+        order.verify(observedDb)
+                .update(
+                        org.mockito.ArgumentMatchers.startsWith("INSERT INTO product_catalog_lock"),
+                        org.mockito.ArgumentMatchers.any(Object[].class));
+    }
+
+    @Test
+    void databaseWriteFailureReturnsUnavailableAndRollsBack() {
+        var category = root();
+        product(7001, actor, category.categoryId());
+        db.execute(
+                "ALTER TABLE product_catalog_audit ADD CONSTRAINT reject_http_category_status"
+                        + " CHECK(action <> 'CATEGORY_STATUS')");
+        try {
+            var result =
+                    http.exchange(
+                            "/mall4cloud_product/admin/category/category_enable_or_disable",
+                            org.springframework.http.HttpMethod.PUT,
+                            new org.springframework.http.HttpEntity<>(
+                                    Map.of("categoryId", category.categoryId(), "status", 0)),
+                            String.class);
+            assertThat(result.getStatusCode().value()).isEqualTo(503);
+            assertThat(categories.find(actor, category.categoryId()).status()).isEqualTo(1);
+            assertThat(
+                            db.queryForObject(
+                                    "SELECT published FROM product_spu WHERE spu_id=7001",
+                                    Boolean.class))
+                    .isTrue();
+        } finally {
+            db.execute("ALTER TABLE product_catalog_audit DROP CHECK reject_http_category_status");
+        }
+    }
 }

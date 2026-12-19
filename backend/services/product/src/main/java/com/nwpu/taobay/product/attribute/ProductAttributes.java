@@ -65,14 +65,14 @@ public class ProductAttributes {
         Long total =
                 db.queryForObject(
                         "SELECT COUNT(*) FROM product_shop_attr WHERE shop_id=? AND"
-                            + " LOCATE(?,name)>0",
+                                + " LOCATE(?,name)>0",
                         Long.class,
                         actor.shopId(),
                         filter);
         var rows =
                 db.query(
                         "SELECT * FROM product_shop_attr WHERE shop_id=? AND LOCATE(?,name)>0 ORDER"
-                            + " BY attr_id LIMIT ? OFFSET ?",
+                                + " BY attr_id LIMIT ? OFFSET ?",
                         this::map,
                         actor.shopId(),
                         filter,
@@ -104,13 +104,13 @@ public class ProductAttributes {
     @Transactional
     public String create(ProductActor actor, Input input) {
         var valid = validate(input);
-        lock.acquire(actor.shopId());
         String attrId = ids.next("attr");
         id(attrId);
+        lock.acquire(actor.shopId());
         try {
             db.update(
                     "INSERT INTO product_shop_attr(attr_id,shop_id,name,description,values_json)"
-                        + " VALUES(?,?,?,?,?)",
+                            + " VALUES(?,?,?,?,?)",
                     attrId,
                     actor.shopId(),
                     valid.name(),
@@ -133,8 +133,8 @@ public class ProductAttributes {
             // Existence was checked under the tenant lock; unchanged saves may affect zero rows.
             db.update(
                     "UPDATE product_shop_attr SET"
-                        + " name=?,description=?,values_json=?,updated_at=CURRENT_TIMESTAMP(6)"
-                        + " WHERE shop_id=? AND attr_id=?",
+                            + " name=?,description=?,values_json=?,updated_at=CURRENT_TIMESTAMP(6)"
+                            + " WHERE shop_id=? AND attr_id=?",
                     valid.name(),
                     valid.description(),
                     encode(valid.values()),
