@@ -38,7 +38,7 @@
 
 默认不连接数据库，仅保留健康检查。启用 `rbac-db`：设置 `RBAC_DB_URL`、`RBAC_DB_USERNAME`、`RBAC_DB_PASSWORD`、`AUTH_URL`、`LOGIN_SERVICE_TOKEN`、`LEAF_URL`、`LEAF_ROLE_KEY`（默认rbac_role）。网络超时2秒连接、3秒读取；auth/Leaf不可用返回503，不发放备用ID。
 
-可选部署顺序：`compose.yaml` → `compose.registration.yaml` → `compose.multishop.yaml` → `compose.rbac.yaml`。新MySQL卷会按序执行 `02-create-leaf.sh`、`05-init-rbac-leaf.sh`；已有卷需先停角色写入，按序手工执行初始化脚本。脚本不重置已有号段或账号密码，备份恢复必须同时保留角色数据和Leaf水位。数据库密码至少24位字母数字。切勿在共享环境中删除卷重建。
+可选部署顺序：`compose.yaml` → `compose.registration.yaml` → `compose.multishop.yaml` → `compose.rbac.yaml`。新MySQL卷会按序执行 `02-create-leaf.sh`、`05-init-rbac-leaf.sh`；已有卷初始化或备份恢复前，需停止角色写入（停 RBAC）并停止 Leaf，以丢弃进程中已缓存的号段；同时保留角色数据与 Leaf 水位，恢复后按序手工执行初始化脚本。脚本将角色号段水位提升至现有角色最大 ID 加一与已有水位中的较大值，不降低水位、不重置账号密码；初始化完成后重启 Leaf，再启动 RBAC。数据库密码至少24位字母数字。切勿在共享环境中删除卷重建。
 
 真实MySQL测试覆盖租户隔离、方法/路径授权、越权授予拦截、审计失败回滚、即时撤销、分页、Leaf失败及ID字符串；auth/Leaf HTTP为隔离测试fixture。尚未完成平台身份与平台目录CRUD、公开员工管理联动及商品写入权限接线；本模块不声明交易主线已完成。
 

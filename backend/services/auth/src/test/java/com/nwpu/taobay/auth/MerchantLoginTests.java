@@ -44,6 +44,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
@@ -278,6 +279,30 @@ class MerchantLoginTests {
         doThrow(new DataAccessResourceFailureException("test audit outage")).when(jdbc).update(
                 startsWith("INSERT INTO merchant_login_audit"), any(), any(), any(), any(), any(), any(), any());
         assertThat(check(ticket).getStatusCode().value()).isEqualTo(503);
+        assertThat(check(ticket).getStatusCode().value()).isEqualTo(401);
+        assertThat(audits()).isZero();
+    }
+
+    @Test
+    void expiryDuringSliderVerificationLeavesNoSuccessfulLoginAudit() throws Exception {
+        String ticket = captcha(passwordTicket());
+        when(slider.verify(eq("slider-61"), any())).thenAnswer(call -> {
+            when(clock.instant()).thenReturn(NOW.plusSeconds(121));
+            return true;
+        });
+        assertThat(check(ticket).getStatusCode().value()).isEqualTo(401);
+        assertThat(audits()).isZero();
+    }
+
+    @Test
+    void expiryDuringAuditWriteRollsBackTheSuccessfulLoginAudit() throws Exception {
+        String ticket = captcha(passwordTicket());
+        doAnswer(call -> {
+            Object result = call.callRealMethod();
+            when(clock.instant()).thenReturn(NOW.plusSeconds(121));
+            return result;
+        }).when(jdbc).update(startsWith("INSERT INTO merchant_login_audit"),
+                any(), any(), any(), any(), any(), any(), any());
         assertThat(check(ticket).getStatusCode().value()).isEqualTo(401);
         assertThat(audits()).isZero();
     }

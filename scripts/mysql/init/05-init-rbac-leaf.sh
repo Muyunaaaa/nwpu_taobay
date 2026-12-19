@@ -17,7 +17,8 @@ SET @seed_sql = IF(EXISTS(SELECT 1 FROM information_schema.tables
 PREPARE seed FROM @seed_sql;
 EXECUTE seed;
 DEALLOCATE PREPARE seed;
-INSERT IGNORE INTO taobay_leaf.leaf_alloc (biz_tag, max_id, step, description)
-    VALUES ('rbac_role', @role_max, 1000, 'Taobay merchant role IDs');
+INSERT INTO taobay_leaf.leaf_alloc (biz_tag, max_id, step, description)
+    VALUES ('rbac_role', @role_max, 1000, 'Taobay merchant role IDs')
+    ON DUPLICATE KEY UPDATE max_id = GREATEST(max_id, @role_max);
 SQL
 )

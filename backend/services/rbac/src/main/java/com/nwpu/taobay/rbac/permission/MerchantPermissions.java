@@ -11,10 +11,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.context.annotation.Profile;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -24,9 +28,11 @@ import java.util.Map;
 public class MerchantPermissions {
     private final JdbcTemplate db;
     private final ObjectMapper json;
+    private final ShopPermissionLock shopLock;
 
-    public MerchantPermissions(JdbcTemplate db, ObjectMapper json) {
+    public MerchantPermissions(JdbcTemplate db, ObjectMapper json, ShopPermissionLock shopLock) {
         this.db = db;
+        this.shopLock = shopLock;
         this.json = json;
     }
 
@@ -137,20 +143,110 @@ public class MerchantPermissions {
                 actor.staffId());
     }
 
+    public record RolePage(List<Role> records, long total, int page, int size) {}
+
+    private static final RowMapper<Role> ROLE_ROW =
+            (r, n) ->
+                    new Role(
+                            r.getString("role_id"),
+                            r.getString("name"),
+                            r.getString("remark"),
+                            r.getString("created_at"),
+                            r.getString("updated_at"),
+                            List.of(),
+                            List.of());
+
+    @Transactional(readOnly = true)
     public List<Role> roles(MerchantIdentity actor) {
         require(actor, "rbac:role:read");
-        return db.query(
-                "SELECT * FROM merchant_role WHERE shop_id=? ORDER BY role_id",
-                (r, n) ->
-                        new Role(
-                                r.getString("role_id"),
-                                r.getString("name"),
-                                r.getString("remark"),
-                                r.getString("created_at"),
-                                r.getString("updated_at"),
-                                roleIds(actor.shopId(), r.getString("role_id"), "menu"),
-                                roleIds(actor.shopId(), r.getString("role_id"), "resource")),
-                actor.shopId());
+        return attachGrants(
+                actor.shopId(),
+                db.query(
+                        "SELECT * FROM merchant_role WHERE shop_id=? ORDER BY role_id",
+                        ROLE_ROW,
+                        actor.shopId()));
+    }
+
+    @Transactional(readOnly = true)
+    public Role role(MerchantIdentity actor, String roleId) {
+        MerchantIdentity.id(roleId);
+        require(actor, "rbac:role:read");
+        var selected =
+                db.query(
+                        "SELECT * FROM merchant_role WHERE shop_id=? AND role_id=?",
+                        ROLE_ROW,
+                        actor.shopId(),
+                        roleId);
+        if (selected.isEmpty()) throw new ResponseStatusException(NOT_FOUND);
+        return attachGrants(actor.shopId(), selected).get(0);
+    }
+
+    @Transactional(readOnly = true)
+    public RolePage rolePage(MerchantIdentity actor, int page, int size) {
+        if (page < 1 || size < 1 || size > 100) throw new ResponseStatusException(BAD_REQUEST);
+        require(actor, "rbac:role:read");
+        long total =
+                db.queryForObject(
+                        "SELECT COUNT(*) FROM merchant_role WHERE shop_id=?",
+                        Long.class,
+                        actor.shopId());
+        long offset = (long) (page - 1) * size;
+        var selected =
+                db.query(
+                        "SELECT * FROM merchant_role WHERE shop_id=? ORDER BY role_id LIMIT ?"
+                            + " OFFSET ?",
+                        ROLE_ROW,
+                        actor.shopId(),
+                        size,
+                        offset);
+        return new RolePage(attachGrants(actor.shopId(), selected), total, page, size);
+    }
+
+    private List<Role> attachGrants(String shop, List<Role> selected) {
+        if (selected.isEmpty()) return List.of();
+        var menus = new HashMap<String, List<String>>();
+        var resources = new HashMap<String, List<String>>();
+        // Keep IN parameters bounded for the unpaginated role/list endpoint as well.
+        for (int start = 0; start < selected.size(); start += 500) {
+            var ids =
+                    selected.subList(start, Math.min(start + 500, selected.size())).stream()
+                            .map(Role::roleId)
+                            .toList();
+            readGrants(shop, ids, "menu", menus);
+            readGrants(shop, ids, "resource", resources);
+        }
+        return selected.stream()
+                .map(
+                        r ->
+                                new Role(
+                                        r.roleId(),
+                                        r.name(),
+                                        r.remark(),
+                                        r.createdAt(),
+                                        r.updatedAt(),
+                                        List.copyOf(menus.getOrDefault(r.roleId(), List.of())),
+                                        List.copyOf(resources.getOrDefault(r.roleId(), List.of()))))
+                .toList();
+    }
+
+    private void readGrants(
+            String shop, List<String> roleIds, String kind, Map<String, List<String>> target) {
+        new NamedParameterJdbcTemplate(db)
+                .query(
+                        "SELECT role_id,"
+                                + kind
+                                + "_id FROM merchant_role_"
+                                + kind
+                                + " WHERE shop_id=:shop AND role_id IN (:roles) ORDER BY role_id,"
+                                + kind
+                                + "_id",
+                        Map.of("shop", shop, "roles", roleIds),
+                        (org.springframework.jdbc.core.RowCallbackHandler)
+                                row ->
+                                        target.computeIfAbsent(
+                                                        row.getString("role_id"),
+                                                        ignored -> new ArrayList<>())
+                                                .add(row.getString(kind + "_id")));
     }
 
     private List<String> roleIds(String shop, String role, String kind) {
@@ -165,14 +261,6 @@ public class MerchantPermissions {
                 String.class,
                 shop,
                 role);
-    }
-
-    private void lock(String shop) {
-        db.update("INSERT IGNORE INTO merchant_permission_lock(shop_id) VALUES (?)", shop);
-        db.queryForObject(
-                "SELECT shop_id FROM merchant_permission_lock WHERE shop_id=? FOR UPDATE",
-                Long.class,
-                shop);
     }
 
     private void audit(MerchantIdentity actor, String action, String target, Object detail) {
@@ -237,7 +325,7 @@ public class MerchantPermissions {
         text(input.remark(), 1000, true);
         var menus = ids(input.menuIds());
         var resources = ids(input.resourceIds());
-        lock(actor.shopId());
+        shopLock.acquire(actor.shopId());
         require(actor, update ? "rbac:role:update" : "rbac:role:create");
         checkGrants(actor, menus, resources);
         try {
@@ -292,7 +380,7 @@ public class MerchantPermissions {
     @Transactional
     public void deleteRole(MerchantIdentity actor, String role) {
         MerchantIdentity.id(role);
-        lock(actor.shopId());
+        shopLock.acquire(actor.shopId());
         require(actor, "rbac:role:delete");
         roleExists(actor.shopId(), role);
         checkGrants(
@@ -321,7 +409,7 @@ public class MerchantPermissions {
     public void assign(MerchantIdentity actor, String staff, List<String> roleIds) {
         MerchantIdentity.id(staff);
         var roles = ids(roleIds);
-        lock(actor.shopId());
+        shopLock.acquire(actor.shopId());
         require(actor, "rbac:staff:assign");
         var old =
                 db.queryForList(

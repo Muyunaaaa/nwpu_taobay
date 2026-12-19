@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.nwpu.taobay.rbac.permission.MerchantIdentity;
 import com.nwpu.taobay.rbac.permission.MerchantPermissions;
 import com.nwpu.taobay.rbac.permission.PermissionCatalog;
+import com.nwpu.taobay.rbac.permission.ShopPermissionLock;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,12 +18,23 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.SqlProvider;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 @ActiveProfiles("rbac-db")
 @SpringBootTest(
@@ -88,7 +100,9 @@ class MerchantPermissionsTests {
 
     @Autowired MerchantPermissions permissions;
     @Autowired PermissionCatalog catalog;
-    @Autowired JdbcTemplate db;
+    @MockitoSpyBean JdbcTemplate db;
+    @Autowired ShopPermissionLock shopLock;
+    @Autowired PlatformTransactionManager transactionManager;
     @Autowired TestRestTemplate http;
     final MerchantIdentity owner = new MerchantIdentity("1001", "101", "1");
     final MerchantIdentity foreign = new MerchantIdentity("1001", "102", "1");
@@ -469,7 +483,7 @@ class MerchantPermissionsTests {
     void wrongResourceBindingDoesNotAuthorizeRoleManagement() {
         db.update(
                 "UPDATE merchant_resource SET server_path='/wrong' WHERE"
-                    + " permission_code='rbac:role:create'");
+                        + " permission_code='rbac:role:create'");
         assertThatThrownBy(
                         () ->
                                 permissions.saveRole(
@@ -478,5 +492,265 @@ class MerchantPermissionsTests {
                                                 "202", "Denied", "", List.of(), List.of()),
                                         false))
                 .isInstanceOf(ResponseStatusException.class);
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(30)
+    void queuedShopWritesAcquireExclusiveLocksWithoutUpgradeDeadlock() throws Exception {
+        var pool = Executors.newFixedThreadPool(5);
+        try {
+            for (int round = 0; round < 3; round++) {
+                var locked = new CountDownLatch(1);
+                var release = new CountDownLatch(1);
+                var attempts = new CountDownLatch(4);
+                var blocker =
+                        pool.submit(
+                                () ->
+                                        new TransactionTemplate(transactionManager)
+                                                .executeWithoutResult(
+                                                        status -> {
+                                                            shopLock.acquire("101");
+                                                            locked.countDown();
+                                                            await(release);
+                                                        }));
+                try {
+                    assertThat(locked.await(5, TimeUnit.SECONDS)).isTrue();
+                    // Observe actual JDBC attempts while an exclusive lock is held, so the
+                    // writers queue together rather than accidentally running sequentially.
+                    org.mockito.Mockito.doAnswer(
+                                    invocation -> {
+                                        attempts.countDown();
+                                        return invocation.callRealMethod();
+                                    })
+                            .when(db)
+                            .update(
+                                    org.mockito.ArgumentMatchers.startsWith(
+                                            "INSERT INTO merchant_permission_lock"),
+                                    org.mockito.ArgumentMatchers.any(Object[].class));
+                    var writes = new ArrayList<java.util.concurrent.Future<?>>();
+                    for (int writer = 0; writer < 4; writer++) {
+                        String id = Integer.toString(300 + round * 4 + writer);
+                        writes.add(
+                                pool.submit(
+                                        () ->
+                                                permissions.saveRole(
+                                                        owner,
+                                                        new MerchantPermissions.RoleInput(
+                                                                id,
+                                                                "Concurrent " + id,
+                                                                "",
+                                                                List.of("1"),
+                                                                List.of("15")),
+                                                        false)));
+                    }
+                    assertThat(attempts.await(5, TimeUnit.SECONDS)).isTrue();
+                    for (var write : writes)
+                        assertThatThrownBy(() -> write.get(100, TimeUnit.MILLISECONDS))
+                                .isInstanceOf(TimeoutException.class);
+                    release.countDown();
+                    blocker.get(5, TimeUnit.SECONDS);
+                    for (var write : writes) write.get(5, TimeUnit.SECONDS);
+                } finally {
+                    release.countDown();
+                }
+            }
+            assertThat(
+                            db.queryForObject(
+                                    "SELECT COUNT(*) FROM merchant_role WHERE shop_id=101",
+                                    Integer.class))
+                    .isEqualTo(13);
+            assertThat(
+                            db.queryForObject(
+                                    "SELECT COUNT(*) FROM merchant_permission_audit WHERE"
+                                        + " action='ROLE_CREATE'",
+                                    Integer.class))
+                    .isEqualTo(12);
+        } finally {
+            pool.shutdownNow();
+            assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(20)
+    void firstStaffProvisionAndAssignmentSerializeWithAccurateAudit() throws Exception {
+        var provisioned = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var assignmentAttempt = new CountDownLatch(1);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var provision =
+                    pool.submit(
+                            () ->
+                                    new TransactionTemplate(transactionManager)
+                                            .executeWithoutResult(
+                                                    status -> {
+                                                        catalog.provisionRole(
+                                                                "9001",
+                                                                "101",
+                                                                "1002",
+                                                                new MerchantPermissions.RoleInput(
+                                                                        "202",
+                                                                        "First staff role",
+                                                                        "",
+                                                                        List.of("1"),
+                                                                        List.of("15")));
+                                                        provisioned.countDown();
+                                                        await(release);
+                                                    }));
+            assertThat(provisioned.await(5, TimeUnit.SECONDS)).isTrue();
+            org.mockito.Mockito.doAnswer(
+                            invocation -> {
+                                assignmentAttempt.countDown();
+                                return invocation.callRealMethod();
+                            })
+                    .when(db)
+                    .update(
+                            org.mockito.ArgumentMatchers.startsWith(
+                                    "INSERT INTO merchant_permission_lock"),
+                            org.mockito.ArgumentMatchers.any(Object[].class));
+            var assignment = pool.submit(() -> permissions.assign(owner, "1002", List.of()));
+            assertThat(assignmentAttempt.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThatThrownBy(() -> assignment.get(200, TimeUnit.MILLISECONDS))
+                    .isInstanceOf(TimeoutException.class);
+            release.countDown();
+            provision.get(5, TimeUnit.SECONDS);
+            assignment.get(5, TimeUnit.SECONDS);
+            assertThat(permissions.resources(new MerchantIdentity("1002", "101", "1"))).isEmpty();
+            String detail =
+                    db.queryForObject(
+                            "SELECT detail FROM merchant_permission_audit WHERE"
+                                + " action='STAFF_ROLES_REPLACE' AND target_id=1002",
+                            String.class);
+            assertThat(
+                            new com.fasterxml.jackson.databind.ObjectMapper()
+                                    .readTree(detail)
+                                    .path("before")
+                                    .get(0)
+                                    .textValue())
+                    .isEqualTo("202");
+            assertThat(
+                            db.queryForList(
+                                    "SELECT action FROM merchant_permission_audit WHERE"
+                                        + " target_id=202 OR (action='STAFF_ROLES_REPLACE' AND"
+                                        + " target_id=1002) ORDER BY audit_id",
+                                    String.class))
+                    .containsExactly("ROLE_PROVISION", "STAFF_ROLES_REPLACE");
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+            assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(10, TimeUnit.SECONDS))
+                throw new AssertionError("Timed out waiting for transaction release");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
+        }
+    }
+
+    @Test
+    void pageAndSingleRoleReadOnlySelectedRowsAndBatchTheirAssociations() {
+        for (int n = 202; n <= 208; n++)
+            permissions.saveRole(
+                    owner,
+                    new MerchantPermissions.RoleInput(
+                            "" + n,
+                            "Role " + n,
+                            "",
+                            List.of("1"),
+                            n % 2 == 0 ? List.of("15") : List.of()),
+                    false);
+        catalog.provisionRole(
+                "9001",
+                "102",
+                "2002",
+                new MerchantPermissions.RoleInput(
+                        "209", "Foreign", "", List.of("1"), List.of("15")));
+        var returnedRows = new ArrayList<Integer>();
+        var selectedSql = new ArrayList<String>();
+        org.mockito.Mockito.doAnswer(
+                        invocation -> {
+                            List<?> rows = (List<?>) invocation.callRealMethod();
+                            returnedRows.add(rows.size());
+                            selectedSql.add(invocation.getArgument(0));
+                            return rows;
+                        })
+                .when(db)
+                .query(
+                        org.mockito.ArgumentMatchers.contains("SELECT * FROM merchant_role WHERE"),
+                        org.mockito.ArgumentMatchers.<RowMapper<Object>>any(),
+                        org.mockito.ArgumentMatchers.any(Object[].class));
+        org.mockito.Mockito.clearInvocations(db);
+        var page = permissions.rolePage(owner, 2, 2);
+        assertThat(page.total()).isEqualTo(8);
+        assertThat(page.records())
+                .extracting(MerchantPermissions.Role::roleId)
+                .containsExactly("203", "204");
+        assertThat(page.records().get(0).resourceIds()).isEmpty();
+        assertThat(page.records().get(1).resourceIds()).containsExactly("15");
+        assertThat(returnedRows).containsExactly(2);
+        assertThat(selectedSql.get(0)).contains("WHERE shop_id=?", "LIMIT ? OFFSET ?");
+        assertBatchGrantQueries(2);
+
+        returnedRows.clear();
+        selectedSql.clear();
+        org.mockito.Mockito.clearInvocations(db);
+        assertThat(permissions.role(owner, "206").resourceIds()).containsExactly("15");
+        assertThat(returnedRows).containsExactly(1);
+        assertThat(selectedSql.get(0)).contains("WHERE shop_id=? AND role_id=?");
+        assertBatchGrantQueries(1);
+
+        returnedRows.clear();
+        org.mockito.Mockito.clearInvocations(db);
+        assertThatThrownBy(() -> permissions.role(owner, "209"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThat(returnedRows).containsExactly(0);
+        assertThat(grantQueries()).isEmpty();
+
+        returnedRows.clear();
+        org.mockito.Mockito.clearInvocations(db);
+        assertThat(permissions.roles(owner)).hasSize(8);
+        assertThat(returnedRows).containsExactly(8);
+        assertBatchGrantQueries(8);
+
+        returnedRows.clear();
+        org.mockito.Mockito.clearInvocations(db);
+        assertThat(permissions.rolePage(owner, Integer.MAX_VALUE, 100).records()).isEmpty();
+        assertThat(returnedRows).containsExactly(0);
+        assertThat(grantQueries()).isEmpty();
+    }
+
+    private List<String> grantQueries() {
+        return org.mockito.Mockito.mockingDetails(db).getInvocations().stream()
+                .filter(
+                        i ->
+                                i.getMethod().getName().equals("query")
+                                        && i.getArguments().length == 2
+                                        && i.getArgument(0) instanceof SqlProvider
+                                        && i.getArgument(1) instanceof RowCallbackHandler)
+                .map(i -> ((SqlProvider) i.getArgument(0)).getSql())
+                .toList();
+    }
+
+    private void assertBatchGrantQueries(int selectedCount) {
+        assertThat(grantQueries())
+                .hasSize(2)
+                .allSatisfy(
+                        sql -> {
+                            assertThat(sql).contains("WHERE shop_id=? AND role_id IN (");
+                            assertThat(
+                                            sql.substring(
+                                                            sql.indexOf(" IN (") + 5,
+                                                            sql.indexOf(") ORDER BY"))
+                                                    .chars()
+                                                    .filter(c -> c == '?')
+                                                    .count())
+                                    .isEqualTo(selectedCount);
+                        });
     }
 }

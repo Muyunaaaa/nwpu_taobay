@@ -15,9 +15,11 @@ import java.util.List;
 public class PermissionCatalog {
     private final JdbcTemplate db;
     private final ObjectMapper json;
+    private final ShopPermissionLock shopLock;
 
-    public PermissionCatalog(JdbcTemplate db, ObjectMapper json) {
+    public PermissionCatalog(JdbcTemplate db, ObjectMapper json, ShopPermissionLock shopLock) {
         this.db = db;
+        this.shopLock = shopLock;
         this.json = json;
     }
 
@@ -90,6 +92,7 @@ public class PermissionCatalog {
                 || role.remark() == null
                 || role.menuIds() == null
                 || role.resourceIds() == null) throw new IllegalArgumentException("Invalid role");
+        shopLock.acquire(shopId);
         role.menuIds().forEach(MerchantIdentity::id);
         role.resourceIds().forEach(MerchantIdentity::id);
         for (String id : role.resourceIds()) {
