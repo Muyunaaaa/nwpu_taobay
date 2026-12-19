@@ -76,6 +76,7 @@ class ProductBrandController {
     @PutMapping(BASE + "/update_brand_status")
     Object toggle(
             @RequestHeader(value = "Authorization", required = false) String auth,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @RequestBody JsonNode body,
             @RequestParam MultiValueMap<String, String> query) {
         var actor =
@@ -83,7 +84,7 @@ class ProductBrandController {
         query(query, Set.of());
         fields(body, Set.of("brandId"));
         if (!body.path("brandId").isTextual()) throw ProductBrands.invalid("Brand ID required");
-        return brands.toggle(actor, body.path("brandId").textValue());
+        return brands.toggle(actor, body.path("brandId").textValue(), idempotencyKey);
     }
 
     @ExceptionHandler(DataAccessException.class)

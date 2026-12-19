@@ -37,7 +37,7 @@ class PlatformProductAttributeTests {
     private static final ProductPlatformActor ACTOR = new ProductPlatformActor("9701", "1");
     @Autowired PlatformProductAttributes attributes;
     @Autowired ProductAttributes shopAttributes;
-    @Autowired JdbcTemplate db;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean JdbcTemplate db;
     @Autowired ObjectMapper json;
     @MockitoBean ProductIds ids;
 
@@ -258,5 +258,83 @@ class PlatformProductAttributeTests {
                                                 + " product_platform_attr(attr_id,name,values_json)"
                                                 + " VALUES(1,'Invalid','[123]')"))
                 .isInstanceOf(DataAccessException.class);
+    }
+
+    @Test
+    void paginatedAndCategoryReadsLoadAssociationsInBoundedBatchesInsteadOfPerAttribute() {
+        var rows = new java.util.ArrayList<Object[]>();
+        var links = new java.util.ArrayList<Object[]>();
+        for (int n = 0; n < 501; n++) {
+            String id = Integer.toString(990000 + n);
+            rows.add(new Object[] {id, "Batch " + n});
+            // Reverse ID order ensures association order follows sort_order, not the primary key.
+            links.add(new Object[] {id, "97102", 0});
+            links.add(new Object[] {id, "97101", 1});
+        }
+        db.batchUpdate(
+                "INSERT INTO product_platform_attr(attr_id,name,values_json) VALUES(?,?,'[]')",
+                rows);
+        db.batchUpdate(
+                "INSERT INTO product_platform_attr_category(attr_id,shop_id,category_id,sort_order)"
+                    + " VALUES(?,0,?,?)",
+                links);
+        org.mockito.Mockito.clearInvocations(db);
+        var page = attributes.page("Batch", 1, 100);
+        assertThat(page.total()).isEqualTo(501);
+        assertThat(page.records())
+                .hasSize(100)
+                .allSatisfy(
+                        attribute ->
+                                assertThat(attribute.categoryIds())
+                                        .containsExactly("97102", "97101"));
+        assertThat(executedSelects()).hasSize(3);
+        assertThat(executedSelects().stream().filter(sql -> sql.contains("attr_id IN (")))
+                .hasSize(1);
+
+        org.mockito.Mockito.clearInvocations(db);
+        var single = attributes.get("990000");
+        assertThat(single.categoryIds()).containsExactly("97102", "97101");
+        assertThat(executedSelects()).hasSize(2);
+
+        org.mockito.Mockito.clearInvocations(db);
+        var category = attributes.byCategory("97101", 1);
+        assertThat(category)
+                .hasSize(501)
+                .allSatisfy(
+                        attribute ->
+                                assertThat(attribute.categoryIds())
+                                        .containsExactly("97102", "97101"));
+        // One category existence check, one attribute read, and two association batches.
+        assertThat(executedSelects()).hasSize(4);
+        assertThat(executedSelects().stream().filter(sql -> sql.contains("attr_id IN (")))
+                .hasSize(2);
+
+        org.mockito.Mockito.clearInvocations(db);
+        assertThat(attributes.page("No matching name", 1, 100).records()).isEmpty();
+        assertThat(executedSelects()).hasSize(2);
+    }
+
+    /** Observe the final JdbcTemplate query overload so delegated overloads count only once. */
+    private List<String> executedSelects() {
+        return org.mockito.Mockito.mockingDetails(db).getInvocations().stream()
+                .filter(
+                        invocation ->
+                                invocation.getMethod().getName().equals("query")
+                                        && java.util.Arrays.equals(
+                                                invocation.getMethod().getParameterTypes(),
+                                                new Class<?>[] {
+                                                    org.springframework.jdbc.core
+                                                            .PreparedStatementCreator.class,
+                                                    org.springframework.jdbc.core
+                                                            .PreparedStatementSetter.class,
+                                                    org.springframework.jdbc.core.ResultSetExtractor
+                                                            .class
+                                                }))
+                .map(
+                        invocation ->
+                                ((org.springframework.jdbc.core.SqlProvider)
+                                                invocation.getArgument(0))
+                                        .getSql())
+                .toList();
     }
 }

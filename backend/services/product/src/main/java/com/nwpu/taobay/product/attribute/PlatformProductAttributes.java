@@ -11,6 +11,8 @@ import com.nwpu.taobay.product.common.ProductPlatformActor;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -18,8 +20,11 @@ import org.springframework.web.server.ResponseStatusException;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 
 /** Platform attribute catalog, independent of merchant sales attributes. */
 @Service
@@ -83,7 +88,7 @@ public class PlatformProductAttributes {
                         filter,
                         size,
                         ((long) page - 1) * size);
-        return new Page(rows, total, page, size);
+        return new Page(withCategories(rows), total, page, size);
     }
 
     @Transactional(readOnly = true)
@@ -93,7 +98,7 @@ public class PlatformProductAttributes {
                 db.query("SELECT * FROM product_platform_attr WHERE attr_id=?", this::map, attrId);
         if (rows.isEmpty())
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Platform attribute not found");
-        return rows.get(0);
+        return withCategories(rows).get(0);
     }
 
     @Transactional(readOnly = true)
@@ -101,13 +106,15 @@ public class PlatformProductAttributes {
         ProductAttributes.id(categoryId);
         type(attrType);
         requireCategory(categoryId);
-        return db.query(
-                "SELECT a.* FROM product_platform_attr a JOIN product_platform_attr_category c ON"
-                        + " c.attr_id=a.attr_id WHERE c.category_id=? AND a.attr_type=? ORDER BY"
-                        + " a.attr_id",
-                this::map,
-                categoryId,
-                attrType);
+        var rows =
+                db.query(
+                        "SELECT a.* FROM product_platform_attr a JOIN"
+                            + " product_platform_attr_category c ON c.attr_id=a.attr_id WHERE"
+                            + " c.category_id=? AND a.attr_type=? ORDER BY a.attr_id",
+                        this::map,
+                        categoryId,
+                        attrType);
+        return withCategories(rows);
     }
 
     @Transactional
@@ -244,16 +251,51 @@ public class PlatformProductAttributes {
                     row.getInt("search_type"),
                     json.readValue(
                             row.getString("values_json"), new TypeReference<List<String>>() {}),
-                    db.queryForList(
-                            "SELECT category_id FROM product_platform_attr_category WHERE attr_id=?"
-                                    + " ORDER BY sort_order,category_id",
-                            String.class,
-                            id),
+                    List.of(),
                     row.getTimestamp("created_at").toInstant(),
                     row.getTimestamp("updated_at").toInstant());
         } catch (JsonProcessingException failure) {
             throw new SQLException("Invalid stored platform attribute values", failure);
         }
+    }
+
+    /** Load associations once per bounded batch, after the attribute ResultSet has closed. */
+    private List<Attribute> withCategories(List<Attribute> attributes) {
+        if (attributes.isEmpty()) return List.of();
+        var categories = new HashMap<String, List<String>>();
+        var named = new NamedParameterJdbcTemplate(db);
+        for (int offset = 0; offset < attributes.size(); offset += 500) {
+            var batch = attributes.subList(offset, Math.min(offset + 500, attributes.size()));
+            var attrIds = batch.stream().map(Attribute::attrId).toList();
+            named.query(
+                    "SELECT attr_id,category_id FROM product_platform_attr_category WHERE attr_id"
+                        + " IN (:ids) ORDER BY attr_id,sort_order,category_id",
+                    Map.of("ids", attrIds),
+                    (RowCallbackHandler)
+                            row ->
+                                    categories
+                                            .computeIfAbsent(
+                                                    row.getString("attr_id"),
+                                                    ignored -> new ArrayList<>())
+                                            .add(row.getString("category_id")));
+        }
+        return attributes.stream()
+                .map(
+                        attribute ->
+                                new Attribute(
+                                        attribute.attrId(),
+                                        attribute.shopId(),
+                                        attribute.name(),
+                                        attribute.description(),
+                                        attribute.attrType(),
+                                        attribute.searchType(),
+                                        attribute.values(),
+                                        List.copyOf(
+                                                categories.getOrDefault(
+                                                        attribute.attrId(), List.of())),
+                                        attribute.createdAt(),
+                                        attribute.updatedAt()))
+                .toList();
     }
 
     private String encode(Object value) {
