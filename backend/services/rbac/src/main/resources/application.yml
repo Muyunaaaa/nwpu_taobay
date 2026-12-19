@@ -8,3 +8,32 @@ management:
     web:
       exposure:
         include: health
+
+spring.cloud.openfeign.client.config.default:
+  connectTimeout: 2000
+  readTimeout: 3000
+login:
+  auth-url: ${AUTH_URL:http://localhost:9101}
+  service-token: ${LOGIN_SERVICE_TOKEN:}
+rbac:
+  leaf-url: ${LEAF_URL:http://localhost:9115}
+  leaf-key: ${LEAF_ROLE_KEY:rbac_role}
+---
+spring:
+  config:
+    activate:
+      on-profile: "!rbac-db"
+  autoconfigure:
+    exclude: org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+---
+spring:
+  config:
+    activate:
+      on-profile: rbac-db
+  datasource:
+    url: ${RBAC_DB_URL:jdbc:mysql://localhost:3307/taobay_rbac}
+    username: ${RBAC_DB_USERNAME:rbac_app}
+    password: ${RBAC_DB_PASSWORD}
+  sql:
+    init:
+      mode: never
