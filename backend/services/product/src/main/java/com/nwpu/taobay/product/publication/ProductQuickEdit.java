@@ -99,6 +99,7 @@ public class ProductQuickEdit {
             columns.add("total_stock=?");
             values.add(totalStock);
         }
+        columns.add("content_revision=content_revision+1");
         columns.add("updated_at=CURRENT_TIMESTAMP(6)");
         values.add(spuId);
         values.add(actor.shopId());
