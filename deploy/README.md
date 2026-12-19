@@ -129,6 +129,8 @@ Flyway V10 增加商品录入字段、属性引用及每 SKU 精确分，同时�
 
 ## 商品删除
 
+本增量须同时更新 gateway 与 product。网关关闭本地表单解析，保留 DELETE 正文供商品服务拒绝，不能只更新 product。
+
 沿用现有商品/目录及平台身份部署、`product-db`，无需新增迁移、数据库、Leaf 标签或初始化脚本。经可信 RBAC 流程分别配置商家与平台 `product:spu:delete`，精确绑定 `DELETE /mall4cloud_product/admin/spu`，各自关联角色和员工；已有读取、完整编辑或快捷编辑权限不自动授予删除。无默认授权、账号或商品。
 
 默认或 `X-Actor-Type: MERCHANT` 走商家身份，`X-Actor-Type: PLATFORM` 走独立平台身份；请求头不替代真实 Bearer、身份验证和资源授权，身份域之间不回退。平台删除需保持 platform/RBAC/auth 可达并沿用服务密钥配置。请求、归属、硬删除及引用保护见[删除契约](../backend/services/product/README.md#商品删除product-db)。删除保留购物车快照及 ADD 重试记录，不清除共享数据卷；不代表单独上下架、违规审批、搜索、订单或前端完成。
