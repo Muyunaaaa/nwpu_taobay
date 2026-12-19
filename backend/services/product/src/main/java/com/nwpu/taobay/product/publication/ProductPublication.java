@@ -13,7 +13,10 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
@@ -28,18 +31,23 @@ public class ProductPublication {
     private final ProductIds ids;
     private final CatalogLock lock;
     private final CatalogAudit audit;
+    private final TransactionTemplate preflight;
 
     public ProductPublication(
             JdbcTemplate db,
             ObjectMapper json,
             ProductIds ids,
             CatalogLock lock,
-            CatalogAudit audit) {
+            CatalogAudit audit,
+            PlatformTransactionManager transactions) {
         this.db = db;
         this.json = json;
         this.ids = ids;
         this.lock = lock;
         this.audit = audit;
+        this.preflight = new TransactionTemplate(transactions);
+        this.preflight.setReadOnly(true);
+        this.preflight.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     public record Basic(String attrId, String value) {}
@@ -102,6 +110,8 @@ public class ProductPublication {
 
     private record Reference(String id, String source) {}
 
+    private record AxisIdentity(String id, String source) {}
+
     private record Resolved(
             List<BasicSnapshot> basic, List<AxisSnapshot> axes, List<Reference> refs) {}
 
@@ -121,7 +131,7 @@ public class ProductPublication {
         lock.acquire("0");
         lock.acquire(actor.shopId());
         var resolved = resolve(actor, input, true);
-        var skus = skus(input, resolved, skuIds, Map.of());
+        var skus = skus(input, resolved, skuIds, Map.of(), List.of());
         long total = total(skus);
         db.update(
                 "INSERT INTO"
@@ -158,7 +168,9 @@ public class ProductPublication {
     @Transactional
     public void update(ProductActor actor, String spuId, Input input) {
         id(spuId);
+        // Keep the precheck outside this transaction's snapshot and directory locks.
         validate(input, true);
+        preflight.execute(status -> get(actor, spuId));
         var skuIds = allocate(input);
         lock.acquire("0");
         lock.acquire(actor.shopId());
@@ -166,7 +178,7 @@ public class ProductPublication {
         var existing = new HashMap<String, Sku>();
         before.skus().forEach(s -> existing.put(s.skuId(), s));
         var resolved = resolve(actor, input, before.published());
-        var skus = skus(input, resolved, skuIds, existing);
+        var skus = skus(input, resolved, skuIds, existing, before.salesAttributes());
         long total = total(skus);
         db.update(
                 "UPDATE product_spu SET"
@@ -249,9 +261,13 @@ public class ProductPublication {
             Map<String, String> named =
                     decode(row.get("specs"), new TypeReference<>() {}, Map.of());
             var specs = new LinkedHashMap<String, String>();
+            if (named.size() != axes.size()) throw migrationRequired();
             for (var axis : axes) {
                 String value = named.get(axis.name());
-                if (value != null) specs.put(axis.attrId(), value);
+                if (value == null
+                        || specs.putIfAbsent(axis.attrId(), value) != null
+                        || axis.values().stream().noneMatch(v -> v.value().equals(value)))
+                    throw migrationRequired();
             }
             BigDecimal price = (BigDecimal) row.get("price");
             Long fen =
@@ -370,28 +386,39 @@ public class ProductPublication {
     }
 
     private List<StoredSku> skus(
-            Input input, Resolved resolved, List<String> allocated, Map<String, Sku> existing) {
+            Input input,
+            Resolved resolved,
+            List<String> allocated,
+            Map<String, Sku> existing,
+            List<AxisSnapshot> previousAxes) {
+        var oldCombinations = new HashMap<Map<AxisIdentity, String>, String>();
+        for (var previous : existing.values())
+            oldCombinations.put(identity(previous.specs(), previousAxes), previous.skuId());
         var result = new ArrayList<StoredSku>();
         var seenIds = new HashSet<String>();
         var combinations = new HashSet<List<String>>();
         for (int index = 0; index < input.skus().size(); index++) {
             var sku = input.skus().get(index);
             String skuId = allocated.get(index);
+            if (sku.skuId() == null && existing.containsKey(skuId))
+                throw new ResponseStatusException(
+                        HttpStatus.SERVICE_UNAVAILABLE, "Allocated SKU ID already exists");
             if (!seenIds.add(skuId)) throw invalid("Duplicate SKU ID");
             if (sku.skuId() != null) {
                 Sku previous = existing.get(sku.skuId());
                 if (previous == null)
                     throw new ResponseStatusException(
                             HttpStatus.NOT_FOUND, "SKU does not belong to this product");
-                if (!previous.specs().equals(sku.specs()))
+                if (!identity(previous.specs(), previousAxes)
+                        .equals(identity(sku.specs(), resolved.axes())))
                     throw invalid(
                             "Existing SKU specifications cannot change; create a new combination");
                 if (sku.stock() < previous.stock())
                     throw invalid("Existing SKU inventory cannot decrease");
             }
-            for (var previous : existing.values())
-                if (previous.specs().equals(sku.specs()) && !previous.skuId().equals(sku.skuId()))
-                    throw invalid("Existing specification combination must retain its SKU ID");
+            String previousId = oldCombinations.get(identity(sku.specs(), resolved.axes()));
+            if (previousId != null && !previousId.equals(sku.skuId()))
+                throw invalid("Existing specification combination must retain its SKU ID");
             if (sku.specs().size() != resolved.axes().size())
                 throw invalid("SKU must specify exactly the selected axes");
             var combination = new ArrayList<String>();
@@ -412,6 +439,18 @@ public class ProductPublication {
                             skuId, named, BigDecimal.valueOf(fen, 2), fen, market, sku.stock()));
         }
         return result;
+    }
+
+    private Map<AxisIdentity, String> identity(Map<String, String> specs, List<AxisSnapshot> axes) {
+        var key = new HashMap<AxisIdentity, String>();
+        for (var axis : axes)
+            key.put(new AxisIdentity(axis.attrId(), axis.source()), specs.get(axis.attrId()));
+        return Collections.unmodifiableMap(key);
+    }
+
+    private ResponseStatusException migrationRequired() {
+        return new ResponseStatusException(
+                HttpStatus.CONFLICT, "SKU specifications require migration");
     }
 
     private void writeSkus(String spu, List<StoredSku> skus) {
