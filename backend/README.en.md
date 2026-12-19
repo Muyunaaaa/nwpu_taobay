@@ -19,8 +19,8 @@ To test and package everything, run `.\mvnw.cmd package`. On Linux or macOS use 
 
 Production classes live under src/main/java/com/nwpu/taobay, beneath the application root package. src/main/resources/application.yml holds the service name, port and local settings. HTTP health tests live in src/test/java and start the application on a random port.
 
-Auth and user have MySQL configuration and require database passwords and a reachable database at runtime. Their tests each start a temporary MySQL 8.4 instance through Testcontainers, requiring a working Docker-compatible container runtime without loading deploy/.env. Existing tests in the other modules do not require a database. See the [test guide](../tests/README.en.md).
+Auth and user require database passwords and a reachable MySQL database at runtime. Product, multishop, and RBAC enable database-backed features through optional profiles. Database tests in these five services use temporary MySQL 8.4 instances; auth session and slider tests also use Redis. Testcontainers starts these dependencies and requires a working Docker-compatible container runtime without loading deploy/.env. See the [test guide](../tests/README.en.md).
 
 ## Gateway
 
-GatewayApplication listens on port 8080 and forwards ten path prefixes unchanged. Override product’s destination with PRODUCT_URL. The gateway health endpoint reports its own state, not the health of all downstream services. Unimplemented routes can return 404. Do not expose the local gateway publicly without production authentication.
+GatewayApplication listens on port 8080 and forwards ten path prefixes unchanged. Override product’s destination with PRODUCT_URL. The gateway health endpoint reports its own state, not the health of all downstream services. Not all path families are implemented; missing APIs can return 404. Member and merchant APIs enforce authentication within their services. Platform identity, full permissions, and production gateway protection still need work; do not expose the local gateway publicly.

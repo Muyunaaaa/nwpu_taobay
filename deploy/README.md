@@ -69,6 +69,22 @@ Leaf 镜像在构建阶段下载上游提交 `86a6441d263497b9f9ee321de13422b9c6
 
 普通部署未启用短信发送器时，发送返回 503。用本人手机号验证完整注册请见[真实短信联调](live-sms.md)。服务健康不等于手机收信成功。
 
-## 商家账号基础（可选覆盖配置）
+## 商家登录（可选覆盖配置）
 
-`compose.multishop.yaml` 启用 multishop 的 `shop-db` 配置及独立数据库。配置 `MULTISHOP_DB_PASSWORD` 和 `LOGIN_SERVICE_TOKEN` 后，按[商家服务说明](../backend/services/multishop/README.md#商家员工账号基础shop-db)初始化已有 MySQL 数据卷并启动服务。该增量仅提供服务间凭据校验；商家登录、滑块验证、RBAC 和外部员工管理接口仍待接入，不会创建默认管理员。
+`compose.multishop.yaml` 启用 multishop 的 `shop-db` 配置及独立数据库。配置独立的至少 24 位字母数字 `MULTISHOP_DB_PASSWORD`，以及与 auth 共享、至少 32 字符的 `LOGIN_SERVICE_TOKEN` 后，按[商家服务说明](../backend/services/multishop/README.md#商家员工账号基础shop-db)初始化已有 MySQL 数据卷并启动服务。Flyway V2 为既有账号增加凭据版本，不修改 V1；每次保存账号均推进版本，使旧登录 challenge/session 失效。不会创建默认管理员或员工。
+
+auth 代码已接入[商家密码后滑块登录](../backend/services/auth/README.md#商家密码后滑块登录)，密码通过后只给一次性 ticket，滑块验证通过才签发独立商家会话。完整本地链路按 `compose.yaml`、`compose.registration.yaml`、`compose.multishop.yaml` 的顺序覆盖；后者设置 `MULTISHOP_URL=http://multishop:9103`，auth 等待 multishop 健康，并复用 registration 的 Redis 地址与 auth 健康检查。auth/multishop 使用相同登录服务密钥。先准备前文注册依赖的配置及 Leaf 初始化，再从仓库根目录执行：
+
+```powershell
+.\backend\mvnw.cmd -f backend/pom.xml package
+$composeArgs = @('--env-file', 'deploy/.env', '-f', 'deploy/compose.yaml', '-f', 'deploy/compose.registration.yaml', '-f', 'deploy/compose.multishop.yaml')
+docker compose @composeArgs config --quiet
+docker compose @composeArgs up -d --wait mysql
+docker compose @composeArgs exec -T mysql bash /docker-entrypoint-initdb.d/03-create-multishop.sh
+docker compose @composeArgs up --build -d mysql redis leaf biz multishop auth user gateway
+docker compose @composeArgs ps
+```
+
+已有 MySQL 数据卷须显式执行上述 multishop 初始化；已有数据库密码不会被脚本改写。直启 auth 时配置 `MULTISHOP_URL`（默认 `http://localhost:9103`）、Redis、auth 数据库及共享 `LOGIN_SERVICE_TOKEN`，其余注册配置沿用前文。服务健康只证明依赖启动，不证明登录流程验收完成。
+
+滑块由 Tianai Captcha 1.5.6 生成与验证，缓存放在 Redis，支持跨 auth 节点。可用 `MERCHANT_CAPTCHA_BACKGROUND_RESOURCES`（`merchant.captcha.background-resources`）指定逗号分隔的 `classpath:` / `file:` 背景资源，默认使用依赖内置素材；自定义文件须挂载到 auth 容器可读路径。两阶段 ticket 共用密码通过后 120 秒总期限，失败需重新密码认证，无生产跳过滑块开关。商家身份不自动授予按钮权限，完整 RBAC、外部员工管理、店铺启用状态模型及商品写接口仍待接入。

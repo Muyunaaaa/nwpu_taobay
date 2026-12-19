@@ -11,6 +11,7 @@
 | `backend/services/<服务>/src/test/java/` | 各服务的 Java 自动化测试 | Maven；auth/user 的数据库及验证码测试需要 Docker |
 | `backend/gateway/src/test/java/` | 网关健康与转发测试 | Maven |
 | `tests/scripts/registration/` | 注册环境脚本回归 | PowerShell 5.1/7；Docker 替身，无网络、密钥或短信 |
+| `tests/integration/merchant/` | 商家登录真实服务验收 | Python 3；带专用测试标签的隔离商家登录栈 |
 | `tests/integration/registration/` | 真实基础设施验收 | Python 3；已启动的 MySQL、Redis、Leaf、auth、user、biz |
 | `tests/manual/registration/` | 真实手机短信注册验收 | 人工确认发送、输入手机验证码；可能计费，不进入自动 CI |
 
@@ -37,3 +38,20 @@ Java 测试保留 Maven 标准目录及原有 package，避免破坏测试发现
 ## 真实短信人工验收
 
 按[联调手册](../deploy/live-sms.md)启动注册环境后，执行 `./tests/manual/registration/test-live-registration.ps1`。该脚本会提示确认一次可能计费的发送，再要求输入手机收到的验证码。已有 Taobay 发出的有效码时增加 `-SkipSend`，只继续注册。不要将此人工验收脚本加入自动 CI。
+
+## 商家登录集成验收
+
+`tests/integration/merchant/merchant-login.py` 连接真实 auth、multishop、MySQL、Redis 和网关，按设计 §3.4.1 验证“密码校验 → 滑块 → 登录”。覆盖两阶段票据不可用作会话、真实图片与滑块校验、票据重放、刷新退出、审计、五次失败锁定、账号禁用及凭据版本实时失效，并验证商家令牌不能读取会员资料。
+
+该脚本只允许明确标记的隔离测试栈：Compose 项目名须为 `taobay-ci-*` 或 `taobay-test-*`，mysql、redis、auth、gateway 四个容器均须有 `io.taobay.integration-test=true` 标签以及匹配的 Compose project/service 标签。HTTP 地址必须对应所选容器的本机发布端口；Podman host 网络则必须显式设置 `SERVER_ADDRESS=127.0.0.1` 和匹配的 `SERVER_PORT`。脚本在任何数据操作前校验这些条件。它通过隔离 Redis 内的私有生成数据构造成功轨迹，不新增应用绕过入口、不输出答案或令牌；使用随机员工及店铺标识，结束时仅删除自己创建的行和缓存键。不要向共享开发库添加这些测试标签。
+
+使用 `compose.yaml`、`compose.registration.yaml`、`compose.multishop.yaml` 和仅供测试的标签/独立数据卷覆盖文件启动后执行：
+
+```sh
+python3 tests/integration/merchant/merchant-login.py \
+  --project taobay-test-example \
+  --mysql-container <mysql容器> --redis-container <redis容器> \
+  --auth-container <auth容器> --gateway-container <gateway容器>
+```
+
+Podman 增加 `--engine podman`；自定义端口用 `--auth-url`、`--gateway-url`，Redis 容器内监听端口用 `--redis-port`。CI 自动生成专用项目、数据卷及临时密码，执行该脚本后销毁专用卷。此验收无需短信供应商，不发送短信或支付请求。
