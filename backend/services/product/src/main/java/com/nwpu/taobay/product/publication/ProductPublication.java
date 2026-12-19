@@ -130,7 +130,7 @@ public class ProductPublication {
         var skuIds = allocate(input);
         lock.acquire("0");
         lock.acquire(actor.shopId());
-        var resolved = resolve(actor, input, true);
+        var resolved = resolve(actor.shopId(), input, true);
         var skus = skus(input, resolved, skuIds, Map.of(), List.of());
         long total = total(skus);
         db.update(
@@ -177,12 +177,12 @@ public class ProductPublication {
         var before = get(actor, spuId);
         var existing = new HashMap<String, Sku>();
         before.skus().forEach(s -> existing.put(s.skuId(), s));
-        var resolved = resolve(actor, input, before.published());
+        var resolved = resolve(actor.shopId(), input, before.published());
         var skus = skus(input, resolved, skuIds, existing, before.salesAttributes());
         long total = total(skus);
         db.update(
                 "UPDATE product_spu SET"
-                    + " name=?,selling_points=?,platform_category_id=?,shop_category_id=?,brand_id=?,sort_order=?,main_image=?,thumbnails=?,description=?,total_stock=?,basic_attributes=?,sales_attributes=?,updated_at=CURRENT_TIMESTAMP(6)"
+                    + " name=?,selling_points=?,platform_category_id=?,shop_category_id=?,brand_id=?,sort_order=?,main_image=?,thumbnails=?,description=?,total_stock=?,basic_attributes=?,sales_attributes=?,content_revision=content_revision+1,updated_at=CURRENT_TIMESTAMP(6)"
                     + " WHERE spu_id=? AND shop_id=?",
                 input.name(),
                 input.sellingPoints(),
@@ -239,12 +239,14 @@ public class ProductPublication {
 
     @Transactional(readOnly = true)
     public Detail get(ProductActor actor, String spuId) {
+        return readOwned(actor.shopId(), spuId);
+    }
+
+    private Detail readOwned(String shopId, String spuId) {
         id(spuId);
         var products =
                 db.queryForList(
-                        "SELECT * FROM product_spu WHERE spu_id=? AND shop_id=?",
-                        spuId,
-                        actor.shopId());
+                        "SELECT * FROM product_spu WHERE spu_id=? AND shop_id=?", spuId, shopId);
         if (products.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         var p = products.get(0);
         if (p.get("basic_attributes") == null || p.get("sales_attributes") == null)
@@ -290,7 +292,7 @@ public class ProductPublication {
         }
         return new Detail(
                 spuId,
-                actor.shopId(),
+                shopId,
                 (String) p.get("name"),
                 (String) p.get("selling_points"),
                 string(p.get("platform_category_id")),
@@ -308,6 +310,67 @@ public class ProductPublication {
                 result);
     }
 
+    /** Trusted read-only validation under the caller's catalog locks; never allocates IDs. */
+    public void requirePublishable(String shopId, String spuId) {
+        if (shopId == null)
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT, "Product ownership requires migration");
+        try {
+            var detail = readOwned(shopId, spuId);
+            var input =
+                    new Input(
+                            detail.name(),
+                            detail.sellingPoints(),
+                            detail.platformCategoryId(),
+                            detail.shopCategoryId(),
+                            detail.brandId(),
+                            detail.sortOrder(),
+                            detail.mainImage(),
+                            detail.carouselImages(),
+                            detail.description(),
+                            detail.basicAttributes().stream()
+                                    .map(b -> new Basic(b.attrId(), b.value()))
+                                    .toList(),
+                            detail.salesAttributes().stream()
+                                    .map(a -> new Axis(a.attrId(), a.values()))
+                                    .toList(),
+                            detail.skus().stream()
+                                    .map(
+                                            s ->
+                                                    new SkuInput(
+                                                            s.skuId(),
+                                                            s.specs(),
+                                                            s.price(),
+                                                            s.marketPrice(),
+                                                            s.stock()))
+                                    .toList());
+            validate(input, true);
+            var resolved = resolve(shopId, input, true);
+            var existing = new HashMap<String, Sku>();
+            for (var sku : detail.skus()) {
+                if (sku.priceFen() == null
+                        || !Long.toString(money(sku.price(), false)).equals(sku.priceFen()))
+                    throw invalid("SKU exact price metadata requires migration");
+                existing.put(sku.skuId(), sku);
+            }
+            long total =
+                    total(
+                            skus(
+                                    input,
+                                    resolved,
+                                    detail.skus().stream().map(Sku::skuId).toList(),
+                                    existing,
+                                    detail.salesAttributes()));
+            if (!Long.toString(total).equals(detail.totalStock()))
+                throw invalid("Total inventory metadata requires migration");
+        } catch (ResponseStatusException failure) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Product is not publishable");
+        } catch (IllegalArgumentException | NullPointerException | ClassCastException failure) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT, "Stored publication metadata is invalid");
+        }
+    }
+
     private List<String> allocate(Input input) {
         var result = new ArrayList<String>();
         for (var sku : input.skus())
@@ -315,9 +378,9 @@ public class ProductPublication {
         return result;
     }
 
-    private Resolved resolve(ProductActor actor, Input input, boolean requireEnabled) {
+    private Resolved resolve(String shopId, Input input, boolean requireEnabled) {
         category("0", input.platformCategoryId(), requireEnabled);
-        category(actor.shopId(), input.shopCategoryId(), requireEnabled);
+        category(shopId, input.shopCategoryId(), requireEnabled);
         if (input.brandId() != null
                 && db.queryForObject(
                                 "SELECT COUNT(*) FROM product_brand b JOIN product_brand_category c"
@@ -362,7 +425,7 @@ public class ProductPublication {
             var merchant =
                     db.queryForList(
                             "SELECT * FROM product_shop_attr WHERE shop_id=? AND attr_id=?",
-                            actor.shopId(),
+                            shopId,
                             axis.attrId());
             var platform = attrs.get(axis.attrId());
             boolean validPlatform =

@@ -35,7 +35,7 @@ class ProductCartMigrationTests {
         db.update(
                 "INSERT INTO product_sku(sku_id,spu_id,specs,price,available_stock)"
                         + " VALUES(112,111,'{}',12.34,8)");
-        var flyway = Flyway.configure().dataSource(dataSource).load();
+        var flyway = Flyway.configure().dataSource(dataSource).target("12").load();
         assertThat(flyway.migrate().migrationsExecuted).isEqualTo(1);
         assertThat(
                         db.queryForObject(

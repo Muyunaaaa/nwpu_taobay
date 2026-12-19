@@ -125,7 +125,7 @@ Flyway V10 增加商品录入字段、属性引用及每 SKU 精确分，同时�
 
 沿用商品/目录部署与 `product-db`，无需新增迁移、数据库、Leaf 标签或初始化脚本。经可信 RBAC 流程另行配置商家 `product:spu:update_data`，精确绑定 `PUT /mall4cloud_product/m/spu/update_spu_data`，再关联角色与员工；已有完整编辑权限不自动授予该路径。无默认授权或账号。
 
-接口只修改名称、售价、非递减库存和序号，保留上/下架状态及 SKU 身份。实际方法、局部更新 DTO 与错误码见[快捷编辑契约](../backend/services/product/README.md#商家商品快捷编辑product-db)。本配置不代表搜索管理列表、单独上下架、违规重上架审批或前端已完成。
+接口只修改名称、售价、非递减库存和序号，保留上/下架状态及 SKU 身份。实际方法、局部更新 DTO 与错误码见[快捷编辑契约](../backend/services/product/README.md#商家商品快捷编辑product-db)。本配置不代表搜索管理列表或前端已完成；上下架与违规审核见下文。
 
 ## 商品删除
 
@@ -133,7 +133,17 @@ Flyway V10 增加商品录入字段、属性引用及每 SKU 精确分，同时�
 
 沿用现有商品/目录及平台身份部署、`product-db`，无需新增迁移、数据库、Leaf 标签或初始化脚本。经可信 RBAC 流程分别配置商家与平台 `product:spu:delete`，精确绑定 `DELETE /mall4cloud_product/admin/spu`，各自关联角色和员工；已有读取、完整编辑或快捷编辑权限不自动授予删除。无默认授权、账号或商品。
 
-默认或 `X-Actor-Type: MERCHANT` 走商家身份，`X-Actor-Type: PLATFORM` 走独立平台身份；请求头不替代真实 Bearer、身份验证和资源授权，身份域之间不回退。平台删除需保持 platform/RBAC/auth 可达并沿用服务密钥配置。请求、归属、硬删除及引用保护见[删除契约](../backend/services/product/README.md#商品删除product-db)。删除保留购物车快照及 ADD 重试记录，不清除共享数据卷；不代表单独上下架、违规审批、搜索、订单或前端完成。
+默认或 `X-Actor-Type: MERCHANT` 走商家身份，`X-Actor-Type: PLATFORM` 走独立平台身份；请求头不替代真实 Bearer、身份验证和资源授权，身份域之间不回退。平台删除需保持 platform/RBAC/auth 可达并沿用服务密钥配置。请求、归属、硬删除及引用保护见[删除契约](../backend/services/product/README.md#商品删除product-db)。删除保留购物车快照及 ADD 重试记录，不清除共享数据卷；不代表搜索、订单或前端完成；上下架与违规审核见下文。
+
+## 商品上下架与违规审核
+
+沿用商品/目录、商家和平台身份覆盖配置及 `product-db`。启动时 Flyway V13 扩展 `product_spu` 的内容版本与审核元数据；旧记录版本为 1、审核状态为 `CLEAR`，不把既有下架推测为违规。保留既有 V1–V12 迁移，无新数据库、Leaf 标签、发号或初始化脚本。不要手工重写旧状态或伪造原因、归属、申请；旧商品缺少可验证录入元数据时，须经受信运营迁移后才能上架/申请/批准。
+
+启用违规重上架申请及审批前，必须完成 V13 迁移，升级所有商品写入实例，并排空旧实例及其在途写事务。旧版完整编辑和快捷编辑不会递增内容版本；存在待审申请时，禁止混用新旧写入实例或回滚至旧版商品写入服务。
+
+通过可信 RBAC 流程分别绑定商家/平台 `product:spu:status:read` → `GET /mall4cloud_product/m/spu/prod_status`、`product:spu:status` → 同路径 `PUT`；另配商家 `product:spu:relisting:apply` → `POST /mall4cloud_product/m/spu/relisting_application`，平台 `product:spu:relisting:review` → `PUT /mall4cloud_product/platform/spu/relisting_review`。各域独立关联角色和员工，既有商品读取/编辑/删除不自动获得这些权限，不生成默认账号或授权。申请限定商家域，审批必须显式 `X-Actor-Type: PLATFORM` 并携带真实平台 Bearer；保持 platform/RBAC/auth 可达及现有密钥配置。
+
+完整/快捷编辑每次成功保存均增加内容版本；待审期间编辑使旧申请过期。审批批准后上架，拒绝保留违规原因且保存新版本后可再申请，是用户确认的补充规则，具体版本、重复调用与目录校验见[生命周期契约](../backend/services/product/README.md#商品上下架与违规重新上架审核product-db)。分类下架保留审核元数据，恢复分类不自动恢复商品。此部署不代表搜索、SPU 聚合价格、订单支付或前端完成。
 
 ## 会员购物车基础
 
