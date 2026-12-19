@@ -66,6 +66,22 @@ Local endpoints are Redis at `127.0.0.1:6379` and Leaf at `127.0.0.1:9115`. Redi
 
 The default deployment has no active sender (503). For an opt-in, single-recipient Aliyun live registration test, see [the runbook](live-sms.md). Healthy dependencies do not prove handset delivery.
 
-## Shop account foundation (optional override)
+## Merchant login (optional override)
 
-`compose.multishop.yaml` enables the multishop `shop-db` profile and its independent database. Configure `MULTISHOP_DB_PASSWORD` and `LOGIN_SERVICE_TOKEN`, then follow the [shop service instructions](../backend/services/multishop/README.en.md#shop-staff-account-foundation-shop-db) to initialize an existing MySQL volume and start the service. This increment only provides internal credential verification; merchant login, slider verification, RBAC and external staff management endpoints remain pending. No default administrator is created.
+`compose.multishop.yaml` enables the multishop `shop-db` profile and its independent database. Configure an independent alphanumeric `MULTISHOP_DB_PASSWORD` of at least 24 characters and a `LOGIN_SERVICE_TOKEN` of at least 32 characters shared with auth. Follow the [shop service instructions](../backend/services/multishop/README.en.md#shop-staff-account-foundation-shop-db) to initialize an existing MySQL volume and start the service. Flyway V2 adds credential versions to existing accounts without changing V1. Every account save advances the version and invalidates previous login challenges/sessions. No default administrator or staff account is created.
+
+Auth code now implements [merchant password-then-slider login](../backend/services/auth/README.en.md#merchant-password-then-slider-login). Password acceptance issues a single-use ticket; only successful slider verification issues a separate merchant session. Apply `compose.yaml`, `compose.registration.yaml` and `compose.multishop.yaml` in that order. The last override sets `MULTISHOP_URL=http://multishop:9103`, makes auth wait for healthy multishop and reuses the registration Redis configuration and auth health check. Auth/multishop share the login service secret. Prepare the registration settings and Leaf initialization described above, then run from the repository root:
+
+```powershell
+.\backend\mvnw.cmd -f backend/pom.xml package
+$composeArgs = @('--env-file', 'deploy/.env', '-f', 'deploy/compose.yaml', '-f', 'deploy/compose.registration.yaml', '-f', 'deploy/compose.multishop.yaml')
+docker compose @composeArgs config --quiet
+docker compose @composeArgs up -d --wait mysql
+docker compose @composeArgs exec -T mysql bash /docker-entrypoint-initdb.d/03-create-multishop.sh
+docker compose @composeArgs up --build -d mysql redis leaf biz multishop auth user gateway
+docker compose @composeArgs ps
+```
+
+Existing MySQL volumes need the explicit multishop initialization above; the script does not change existing database passwords. Direct auth startup needs `MULTISHOP_URL` (default `http://localhost:9103`), Redis, the auth database and shared `LOGIN_SERVICE_TOKEN`, plus the registration configuration above. Healthy services prove dependency startup, not acceptance of the login flow.
+
+Tianai Captcha 1.5.6 generates and verifies sliders using Redis cache across auth nodes. `MERCHANT_CAPTCHA_BACKGROUND_RESOURCES` (`merchant.captcha.background-resources`) accepts comma-separated `classpath:` / `file:` background resources; the default uses dependency-bundled artwork. Custom files must be mounted at readable paths inside auth containers. Both ticket stages share a total 120-second deadline after password acceptance; failures require password authentication again. There is no production slider bypass. Merchant identity does not grant button permissions. Complete RBAC, external staff management, shop operational enabled-state modeling and product writes remain pending.

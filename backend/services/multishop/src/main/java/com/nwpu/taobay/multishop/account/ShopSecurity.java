@@ -22,7 +22,8 @@ public class ShopSecurity {
                 .authorizeHttpRequests(requests -> requests
                         .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/internal/shop-credentials/verify").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/internal/shop-credentials/verify",
+                                "/internal/shop-accounts/inspect").permitAll()
                         .anyRequest().denyAll())
                 .build();
     }
