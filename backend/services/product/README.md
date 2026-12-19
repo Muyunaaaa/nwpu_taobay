@@ -4,11 +4,11 @@
 
 职责：商品详情、SPU/SKU、属性、品牌、分类、库存锁定、购物车及金额计算。结算进入确认订单后由 order 负责；商品评价接口待补充。
 
-设计接口前缀：`/mall4cloud_product`。接口表中的代表路径或路径族：a/shop_cart、admin/spu、admin/attr、admin/category。这些业务接口尚未实现。
+设计接口前缀：`/mall4cloud_product`。接口表中的代表路径或路径族：a/shop_cart、admin/spu、admin/attr、admin/category。商家分类与销售属性接口已实现，见下文；SPU 录入、管理列表与购物车仍待实现。
 
 - IDEA 入口：`com.nwpu.taobay.product.ProductApplication`。
 - 默认端口：9114；可通过 `SERVER_PORT` 修改。
-- 已实现：`GET /actuator/health` 和商品详情查询。
+- 已实现：健康检查、商品详情查询、商家分类及销售属性管理。
 - 从 backend 目录单独构建：`.\mvnw.cmd -pl services/product -am package`。
 - [服务边界与待设计接口](../../../docs/service-map.md)。
 
@@ -47,6 +47,77 @@ java -jar backend/services/product/target/product-service-0.0.1-SNAPSHOT.jar --s
 ```
 
 在另一个终端运行 `curl.exe -i "http://localhost:9116/mall4cloud_product/ua/spu/prod_info?spuId=1001"` 验证。`9999` 是不存在的商品。
+
+## 商家分类与销售属性（product-db）
+
+依据[需求 §3.4.3–4（第 53–59 页）](../../../docs/网上商城系统--软件需求规格说明书.pdf#page=53)、[设计 §3.4.4–5（第 61–62 页）](../../../docs/网上商城系统--概要设计说明书.pdf#page=61)、接口表 §4.2.1、§5.2/5.4.2 及安全设计 §7。下述为已实现后端契约，不代表商品发布完成；平台分类需求另见需求 §3.5.6 和设计 §3.5.7。
+
+两份 PDF 未逐项指定 HTTP 方法、DTO、JSON 字段、状态码、数据库表名或 Leaf 标签。以下方法与字段、`product_category` / `product_shop_attr` / 审计和锁表、平台 `shopId=0`、ID 字符串及锁定方式均是为实现原场景补充的契约，不能当作 PDF 原文。
+
+### 身份与权限
+
+所有下述 HTTP 接口要求商家 `Authorization: Bearer <token>`。product 通过 Feign 调用 RBAC 的 `/internal/merchant-permissions/check`，同时发送独立登录服务密钥、令牌、权限码和实际服务端方法/路径；RBAC 实时校验商家会话及权限。返回的员工、店铺和凭据版本必须为正整数字符串。缺少 Bearer 或无效会话返回 401，权限拒绝 403，缺少服务密钥、畸形授权结果或依赖故障 503。业务查询和变更始终使用可信返回的 `shopId`，不接受客户端指定其他店铺。商家角色本身不授予操作权限；须通过既有 RBAC 配置资源、角色与员工关联。
+
+分类权限码为 `product:category:read/list/platform-list/children/create/update/delete/status`，销售属性为 `product:attr:read/page/list/create/update/delete`，其中 `read` 为单条查询，分类 `list/platform-list/children` 依次对应店铺树、平台树、父级分页，属性 `page/list` 对应分页和店铺列表。各编码分别绑定下表中的实际方法及完整路径。具体方法/路径与权限码须匹配，不能只创建一个同名按钮。目录写入按店铺在同一 MySQL 事务中串行执行，并记录操作员工、店铺、动作、目标、时间及内容；审计失败回滚业务写入。平台预置使用独立平台锁和审计，不开放匿名写入口。
+
+### 分类接口
+
+以下路径均在 `/mall4cloud_product/admin/category` 下：
+
+| 方法与后缀 | 请求及结果 |
+|---|---|
+| `GET /shop_categories` | 当前店铺完整树，节点 `{category,children}` |
+| `GET /platform_categories` | 平台完整分类树，只读 |
+| `GET /get_list_by_parent_id` | `parentId` 默认 `"0"`；`scope=SHOP`（默认）或 `PLATFORM`；`page=1`、`size=10`，size 支持 1–100；返回 `{records,total,page,size}` |
+| `GET` 基础路径 | `categoryId` 查询参数；只查当前店铺 |
+| `POST` 基础路径 | `{parentId,name,image,icon,sortOrder}`，返回创建的分类；ID 由 Leaf 发号 |
+| `PUT` 基础路径 | 同创建字段，加字符串 `categoryId`；返回更新后的分类 |
+| `DELETE` 基础路径 | `categoryId` 查询参数；成功 200 空正文 |
+| `PUT /category_enable_or_disable` | `{categoryId,status}`，status 为整数 0/1；返回更新后的分类 |
+
+分类返回 `categoryId`、`shopId`、`parentId`（根为 `"0"`）、`name`、`image`、`icon`、`sortOrder`、`status`、`level`、字符串数组 `path` 及 `effectiveStatus`。名称必填且最多 255 个 Unicode 字符，图片必填，图标可选，图片/图标地址各最多 2048 个字符；排序非负、默认 1。同级按排序及 ID 排序。根 level=0，子节点为父节点+1，路径包含本节点。新分类 status=1；普通编辑拒绝 `status`，状态只走专门接口。创建/编辑还拒绝 `shopId`、`scope`、`level`、`path`、`effectiveStatus`，创建拒绝传入 `categoryId`。
+
+父节点必须属于同一店铺或同一平台域，拒绝自环及移动到后代；有子节点的分类暂不允许改变父节点（409），避免留下错误子孙路径。删除存在子节点或被商品引用的分类返回 409。跨店铺访问或目标不存在返回 404；格式/长度/分页错误返回 400。类别层数按商家需求支持多级，平台预置最多三级。`effectiveStatus` 是补充字段：本节点或祖先下架时为 0，子节点自己的 `status` 不被批量改写。
+
+分类下架在同一事务中把当前分类及后代分类下已绑定商品的 `published` 设为 false，并记录影响数量；把商品分类移动到已下架祖先下同样下架对应商品。分类重新上架不自动恢复商品，需要后续商品操作/审核流程决定。该恢复策略、有子节点拒绝移动以及被引用时拒绝删除属于保守实现约定，原文未逐项规定。旧商品没有明确店铺/分类归属时不会被推测绑定。`ProductCategories.provisionPlatform` 提供可信 Java 预置入口，调用方负责平台操作员认证授权；平台身份、分类 HTTP CRUD 尚未完成，商家不能借此修改平台目录。
+
+### 店铺销售属性接口
+
+以下路径均在 `/mall4cloud_product/admin/attr` 下，当前仅处理店铺销售属性：
+
+| 方法与后缀 | 请求及结果 |
+|---|---|
+| `GET /page` | 可选 `name` 包含查询；`page=1`、`size=10`（1–100）；返回 `{records,total,page,size}` |
+| `GET /get_shop_attrs` | 当前店铺销售属性数组 |
+| `GET` 基础路径 | 字符串 `attrId` 查询参数；返回单个属性 |
+| `POST` 基础路径 | `{"name":"颜色","description":"商品颜色","values":["红","蓝"]}`；返回 `{"attrId":"..."}` |
+| `PUT` 基础路径 | 同创建字段，加字符串 `attrId`；成功 200 空正文 |
+| `DELETE` 基础路径 | 字符串 `attrId` 查询参数；成功 200 空正文 |
+
+属性返回 `attrId`、`shopId`、`attrType:0`、`name`、`description`、有序 `values`、`createdAt`、`updatedAt`。名称必填最多 20 个 Unicode 字符，描述可省略为空串、最多 30 个字符，至少一个非空属性值，每个值最多 20 个字符。重复值先移除旧位置再追加，与商家需求一致；本店属性名称区分大小写且唯一，重复名称返回 409（此唯一作用域为补充契约）。请求拒绝未知字段、重复或未知查询参数，不能通过 `shopId`、`attrType`、分类绑定等字段提升权限；格式错误 400、跨店铺/不存在 404、数据库故障 503。
+
+平台基本属性、搜索标志、关联分类及 `/admin/attr/get_attrs_by_category_id` 尚未实现，不能把这些接口宣称为已完成。当前销售属性也未接入商品/SKU 引用；后续引入引用时必须补齐修改/删除兼容规则。
+
+### 部署与迁移
+
+`product-db` 新增 Flyway V4–V6，保留 V1–V3 不变。V4 给既有 SPU 增加可空店铺/平台分类/店铺分类列，旧数据保留空归属；新增目录锁与审计表。V5/V6 分别建立分类和独立店铺销售属性表。公开详情路径、返回价格单位（元）、既有 SKU 价格字段均不变。
+
+可选 [compose.catalog.yaml](../../../deploy/compose.catalog.yaml) 叠加在 `compose.yaml` → `compose.product.yaml` → `compose.registration.yaml` → `compose.multishop.yaml` → `compose.rbac.yaml` **之后**；它显式给 product 配置 `LOGIN_SERVICE_TOKEN`、`RBAC_URL=http://rbac:9102` 和 `LEAF_URL=http://leaf:9115`，启用目录 Leaf 初始化标志。默认部署不自动接入原有 Redis/RBAC/Leaf，也不会默认授予目录权限。先按各覆盖文件准备独立数据库密码及登录密钥、完成基础数据库和 Leaf 初始化。
+
+新增 [06-init-product-catalog-leaf.sh](../../../scripts/mysql/init/06-init-product-catalog-leaf.sh) 维护 `product_category`、`product_attr` 两个 Leaf 标签。**已有环境执行前，停止商品所有写入进程及 Leaf（包括使用 Leaf 发号的其他写入方），初始化后重启 Leaf 与 product。** 脚本按 `max(现有业务最大 ID+1, 默认起点)` 初始化，用 `GREATEST` 保留更高的已有号段水位；起点分别为 3000000/4000000，步长 1000，均为本地补充参数。备份恢复必须同时核对目录业务 ID 与 Leaf 水位，确保水位高于已发放 ID；不可删除、重置号段或沿用仍缓存旧号段的 Leaf 进程。
+
+```powershell
+$catalogArgs = @('--env-file', 'deploy/.env', '-f', 'deploy/compose.yaml', '-f', 'deploy/compose.product.yaml', '-f', 'deploy/compose.registration.yaml', '-f', 'deploy/compose.multishop.yaml', '-f', 'deploy/compose.rbac.yaml', '-f', 'deploy/compose.catalog.yaml')
+docker compose @catalogArgs config --quiet
+docker compose @catalogArgs stop product leaf
+docker compose @catalogArgs up -d --wait mysql
+docker compose @catalogArgs exec -T mysql bash /docker-entrypoint-initdb.d/06-init-product-catalog-leaf.sh
+docker compose @catalogArgs up -d --build leaf product
+```
+
+首次发号或写入之前必须完成上述初始化；脚本不会创建默认商家、角色或目录数据。商家登录/授权及 RBAC 基础部署参见相应服务 README。本地 Podman、Java 17 与独立 MySQL 8.4/Redis 下，全后端 `verify` 144 项测试通过（商品模块 38 项），无失败或跳过；其中 HTTP 协议测试调用实际 Feign 客户端，上游使用隔离 fixture。Leaf 初始化脚本已验证初始水位、恢复提高及重复运行不降低水位，六份 Compose 覆盖合并通过。完整真实跨服务联调另行验收。
+
+商品发布与编辑、品牌、商品管理列表、价格从元转分及新商品库存规则仍待实现。管理列表按原文属于 search 的 `/mall4cloud_search/m/search/page`，不新增 `/spu/page`。最低销售价原文命名冲突、违规下架/审核状态、重上架规则及 SKU 引用规则须在下一增量明确并保留原文来源。
 
 ## 接口原文对照
 

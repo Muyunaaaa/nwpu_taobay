@@ -1,0 +1,9 @@
+services:
+  mysql:
+    environment:
+      PRODUCT_CATALOG_ENABLED: "true"
+  product:
+    environment:
+      LOGIN_SERVICE_TOKEN: "${LOGIN_SERVICE_TOKEN:?Set LOGIN_SERVICE_TOKEN}"
+      RBAC_URL: http://rbac:9102
+      LEAF_URL: http://leaf:9115
