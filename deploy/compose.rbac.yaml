@@ -1,0 +1,28 @@
+# Add after compose.yaml, compose.registration.yaml and compose.multishop.yaml.
+services:
+  mysql:
+    environment:
+      RBAC_DB_PASSWORD: ${RBAC_DB_PASSWORD:?Set RBAC_DB_PASSWORD}
+  rbac:
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:9102/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+    environment:
+      SPRING_PROFILES_ACTIVE: rbac-db
+      RBAC_DB_URL: jdbc:mysql://mysql:3306/taobay_rbac
+      RBAC_DB_USERNAME: rbac_app
+      RBAC_DB_PASSWORD: ${RBAC_DB_PASSWORD:?Set RBAC_DB_PASSWORD}
+      AUTH_URL: http://auth:9101
+      LOGIN_SERVICE_TOKEN: ${LOGIN_SERVICE_TOKEN:?Set LOGIN_SERVICE_TOKEN}
+      LEAF_URL: http://leaf:9115
+      LEAF_ROLE_KEY: rbac_role
+    depends_on:
+      auth:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+      leaf:
+        condition: service_healthy

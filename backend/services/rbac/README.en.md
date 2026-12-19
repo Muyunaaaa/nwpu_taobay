@@ -10,6 +10,35 @@ Roles, menus, routes and button-level permissions. Account profiles belong to th
 - Build from backend: `.\mvnw.cmd -pl services/rbac -am package`.
 - [Service ownership and pending contracts](../../../docs/service-map.en.md).
 
+## Implemented merchant permission foundation
+
+This follows requirements §3.4.8 and design §§3.4.9, 4.2.1, 5.2, 5.4.2 and 7. Shop-scoped roles grant catalog menus and interface resources to staff. Auth merchant sessions are inspected live through Feign; member tokens cannot authenticate. Permissions are recomputed on every read so revocation takes effect immediately.
+
+The following methods, DTOs, permission codes and deployment configuration are **supplemental contracts**, not verbatim specification details. Prefix: `/mall4cloud_rbac`.
+
+| Method/path | Behavior |
+| --- | --- |
+| `GET /menu/route` | Flat available menus plus ancestors, ordered by sort and ID; clients may build a parentId tree |
+| `GET /menu/list_menu_ids` | Corresponding menu ID strings |
+| `GET /menu_permission/list` | Current resources including button code, server path and HTTP method |
+| `GET /role/list`, `GET /role?roleId=...` | Current-shop role list or one role |
+| `GET /role/page?page=1&size=10` | `{records,total,page,size}`; page≥1, size1–100; out-of-range records are empty |
+| `POST /role` | `{name,remark?,menuIds,resourceIds}`; server allocates Leaf `rbac_role` ID and returns `{roleId}`; request roleId/shopId forbidden |
+| `PUT /role` | Same fields plus required roleId; omitted remark becomes an empty string |
+| `DELETE /role?roleId=...` | Delete an unassigned shop role; assigned roles return409 |
+
+Role reads share `rbac:role:read` bound to canonical `GET /mall4cloud_rbac/role`, including the /list and /page read aliases. Create/update/delete use `rbac:role:create/update/delete`, respectively bound to `POST/PUT/DELETE /mall4cloud_rbac/role`. Code, method and canonical path must all match. Operators cannot delegate unowned menus/resources or modify/delete roles with inaccessible grants. Names are unique within a shop; shop identity comes only from auth. All IDs travel as decimal strings.
+
+`POST /internal/merchant-permissions/check` requires both `X-Login-Service-Token` (at least32 characters) and a valid merchant token in `{token,permissionCode,httpMethod,serverPath}`. It returns `{allowed,identity}`. Matching is exact, without wildcards. Callers supply the matched route template and enforce returned shopId in their data queries rather than trusting request shopId.
+
+`PermissionCatalog` is a trusted Java provisioning seam for menu/resource creation and initial roles. There is no HTTP bootstrap, default superuser or automatic grant. Its caller must authenticate the administrative operator, validate employee/shop ownership and supply Leaf business IDs. `MerchantPermissions.assign` is also an internal integration seam requiring validated employee ownership and `rbac:staff:assign` bound to `PUT /internal/merchant-staff/roles`; that path has no HTTP endpoint. Catalog and role/assignment changes are transactionally audited; shop authorization writes serialize using a shop lock. The auto-increment audit key is technical metadata rather than a business ID.
+
+The default profile connects to no database and retains health checks. Enable `rbac-db` with `RBAC_DB_URL`, `RBAC_DB_USERNAME`, `RBAC_DB_PASSWORD`, `AUTH_URL`, `LOGIN_SERVICE_TOKEN`, `LEAF_URL`, `LEAF_ROLE_KEY` (default rbac_role). Feign connect/read timeouts are2/3 seconds. Auth/Leaf failure returns503 with no fallback ID.
+
+Optional Compose order: `compose.yaml`, `compose.registration.yaml`, `compose.multishop.yaml`, `compose.rbac.yaml`. Fresh MySQL volumes execute `02-create-leaf.sh` then `05-init-rbac-leaf.sh`; existing volumes require stopping role writes and explicitly running initialization in that order. Existing segments and account passwords are preserved. Restore role data and Leaf watermarks together. Database passwords require at least24 alphanumeric characters. Never delete shared volumes to reinitialize.
+
+Real MySQL tests cover tenant isolation, method/path binding, delegated-grant bounds, audit rollback, immediate revocation, pagination, Leaf failures and string IDs; auth/Leaf use isolated HTTP fixtures. Platform identities/catalog CRUD, public employee integration and product-write enforcement remain unfinished. This module does not claim completion of the purchase flow.
+
 ## Interface design records
 
 These are design entries, not claims of implementation. The specifications do not consistently declare HTTP methods. Addresses below preserve source spelling, ports and duplicate slashes. Identical paths can represent different operations. Source links open the original Chinese PDF pages.
