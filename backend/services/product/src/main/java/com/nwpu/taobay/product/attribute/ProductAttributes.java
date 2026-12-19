@@ -82,10 +82,16 @@ public class ProductAttributes {
     }
 
     public List<Attribute> shopAttributes(ProductActor actor) {
+        return shopAttributesForPlatform(actor.shopId());
+    }
+
+    /** Caller authorizes the platform operator for the explicit target shop. */
+    public List<Attribute> shopAttributesForPlatform(String shopId) {
+        id(shopId);
         return db.query(
                 "SELECT * FROM product_shop_attr WHERE shop_id=? ORDER BY attr_id",
                 this::map,
-                actor.shopId());
+                shopId);
     }
 
     public Attribute get(ProductActor actor, String attrId) {

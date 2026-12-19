@@ -18,6 +18,7 @@ public class ProductIds {
                 switch (kind) {
                     case "category" -> "product_category";
                     case "attr" -> "product_attr";
+                    case "brand" -> "product_brand";
                     default -> throw new IllegalArgumentException("Unknown product ID kind");
                 };
         try {

@@ -55,3 +55,7 @@ python3 tests/integration/merchant/merchant-login.py \
 ```
 
 Podman 增加 `--engine podman`；自定义端口用 `--auth-url`、`--gateway-url`，Redis 容器内监听端口用 `--redis-port`。CI 自动生成专用项目、数据卷及临时密码，执行该脚本后销毁专用卷。此验收无需短信供应商，不发送短信或支付请求。
+
+## 平台商品目录验证
+
+准备 Docker 兼容运行时后，从仓库根目录运行 `sh backend/mvnw -f backend/pom.xml -pl services/product -am test`（Windows 使用 `backend\mvnw.cmd`）。`PlatformProductAttributeTests`、`ProductBrandTests`、`ProductPlatformCategoryTests` 覆盖数据库校验、全局分类引用、三级限制、跨店铺下架及事务审计；`ProductPlatformAccessTests`、`ProductPlatformCatalogHttpTests` 使用隔离上游 fixture 检查独立平台授权、显式分域和 HTTP 契约。这些 fixture 不替代真实 platform→RBAC→auth 联调。验证结果记录在对应 PR 与 CI 中。
