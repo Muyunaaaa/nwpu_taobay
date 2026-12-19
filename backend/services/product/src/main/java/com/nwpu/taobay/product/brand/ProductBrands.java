@@ -1,5 +1,7 @@
 package com.nwpu.taobay.product.brand;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nwpu.taobay.product.common.CatalogAudit;
 import com.nwpu.taobay.product.common.CatalogLock;
 import com.nwpu.taobay.product.common.ProductActor;
@@ -16,8 +18,12 @@ import org.springframework.web.server.ResponseStatusException;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 
 @Service
 @Profile("product-db")
@@ -26,12 +32,19 @@ public class ProductBrands {
     private final ProductIds ids;
     private final CatalogLock lock;
     private final CatalogAudit audit;
+    private final ObjectMapper json;
 
-    public ProductBrands(JdbcTemplate db, ProductIds ids, CatalogLock lock, CatalogAudit audit) {
+    public ProductBrands(
+            JdbcTemplate db,
+            ProductIds ids,
+            CatalogLock lock,
+            CatalogAudit audit,
+            ObjectMapper json) {
         this.db = db;
         this.ids = ids;
         this.lock = lock;
         this.audit = audit;
+        this.json = json;
     }
 
     public record Input(
@@ -61,7 +74,7 @@ public class ProductBrands {
         id(brandId);
         var rows = db.query("SELECT * FROM product_brand WHERE brand_id=?", this::row, brandId);
         if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-        return rows.get(0);
+        return withCategories(rows).get(0);
     }
 
     @Transactional(readOnly = true)
@@ -74,19 +87,20 @@ public class ProductBrands {
                         this::row,
                         size,
                         (long) (page - 1) * size);
-        return new Page(records, total, page, size);
+        return new Page(withCategories(records), total, page, size);
     }
 
     @Transactional(readOnly = true)
     public List<Brand> listByCategory(String categoryId) {
         id(categoryId);
         category(categoryId);
-        return db.query(
-                "SELECT b.* FROM product_brand b JOIN product_brand_category c ON"
-                        + " c.brand_id=b.brand_id WHERE c.category_id=? AND b.status=1 ORDER BY"
-                        + " b.sort_order,b.brand_id",
-                this::row,
-                categoryId);
+        return withCategories(
+                db.query(
+                        "SELECT b.* FROM product_brand b JOIN product_brand_category c ON"
+                            + " c.brand_id=b.brand_id WHERE c.category_id=? AND b.status=1 ORDER BY"
+                            + " b.sort_order,b.brand_id",
+                        this::row,
+                        categoryId));
     }
 
     @Transactional
@@ -131,9 +145,28 @@ public class ProductBrands {
     }
 
     @Transactional
-    public Brand toggle(ProductPlatformActor actor, String brandId) {
+    public Brand toggle(ProductPlatformActor actor, String brandId, String idempotencyKey) {
         id(brandId);
+        key(idempotencyKey);
         lock.acquire("0");
+        var prior =
+                db.queryForList(
+                        "SELECT brand_id,response_json FROM product_brand_status_request WHERE"
+                            + " staff_id=? AND request_key=?",
+                        actor.staffId(),
+                        idempotencyKey);
+        if (!prior.isEmpty()) {
+            var saved = prior.get(0);
+            if (!brandId.equals(saved.get("brand_id").toString()))
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT, "Idempotency key already used for another brand");
+            try {
+                return json.readValue(saved.get("response_json").toString(), Brand.class);
+            } catch (JsonProcessingException failure) {
+                throw new ResponseStatusException(
+                        HttpStatus.SERVICE_UNAVAILABLE, "Stored brand response unavailable");
+            }
+        }
         get(brandId);
         db.update(
                 "UPDATE product_brand SET status=1-status,updated_at=CURRENT_TIMESTAMP(6) WHERE"
@@ -145,6 +178,19 @@ public class ProductBrands {
                 "BRAND_STATUS",
                 brandId,
                 java.util.Map.of("status", result.status()));
+        try {
+            db.update(
+                    "INSERT INTO"
+                        + " product_brand_status_request(staff_id,request_key,brand_id,response_json)"
+                        + " VALUES(?,?,?,?)",
+                    actor.staffId(),
+                    idempotencyKey,
+                    brandId,
+                    json.writeValueAsString(result));
+        } catch (JsonProcessingException failure) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE, "Brand response serialization unavailable");
+        }
         return result;
     }
 
@@ -192,13 +238,50 @@ public class ProductBrands {
                 rs.getString("first_letter"),
                 rs.getInt("sort_order"),
                 rs.getInt("status"),
-                db.queryForList(
-                        "SELECT category_id FROM product_brand_category WHERE brand_id=? ORDER BY"
-                                + " category_id",
-                        String.class,
-                        id),
+                List.of(),
                 rs.getTimestamp("created_at").toInstant(),
                 rs.getTimestamp("updated_at").toInstant());
+    }
+
+    private List<Brand> withCategories(List<Brand> rows) {
+        if (rows.isEmpty()) return rows;
+        Map<String, List<String>> links = new HashMap<>();
+        for (int offset = 0; offset < rows.size(); offset += 500) {
+            var chunk = rows.subList(offset, Math.min(offset + 500, rows.size()));
+            String placeholders = String.join(",", Collections.nCopies(chunk.size(), "?"));
+            db.query(
+                    "SELECT brand_id,category_id FROM product_brand_category WHERE brand_id IN ("
+                            + placeholders
+                            + ") ORDER BY brand_id,category_id",
+                    (org.springframework.jdbc.core.RowCallbackHandler)
+                            rs ->
+                                    links.computeIfAbsent(
+                                                    rs.getString("brand_id"),
+                                                    ignored -> new ArrayList<>())
+                                            .add(rs.getString("category_id")),
+                    chunk.stream().map(Brand::brandId).toArray());
+        }
+        return rows.stream()
+                .map(
+                        b ->
+                                new Brand(
+                                        b.brandId(),
+                                        b.name(),
+                                        b.description(),
+                                        b.logo(),
+                                        b.firstLetter(),
+                                        b.sortOrder(),
+                                        b.status(),
+                                        List.copyOf(links.getOrDefault(b.brandId(), List.of())),
+                                        b.createdAt(),
+                                        b.updatedAt()))
+                .toList();
+    }
+
+    public static String key(String key) {
+        if (key == null || !key.matches("[A-Za-z0-9._:-]{1,128}"))
+            throw invalid("Valid Idempotency-Key required");
+        return key;
     }
 
     private static Input validate(Input input) {

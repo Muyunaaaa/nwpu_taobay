@@ -154,13 +154,17 @@ Paths below are relative to `/mall4cloud_product/platform/brand`, requiring plat
 | `POST` base path | `{name,description,logo,firstLetter,sortOrder,categoryIds}`; returns `{brandId}` |
 | `PUT` base path | Creation fields plus string `brandId`; empty success body |
 | `DELETE` base path | String `brandId`; empty success body |
-| `PUT /update_brand_status` | Only `{brandId}`; server toggles 0/1 and returns the brand; client `status` rejected |
+| `PUT /update_brand_status` | Required `Idempotency-Key` header and body `{brandId}` only; server toggles 0/1 and returns the brand; client `status` rejected |
+
+Only the brand status endpoint requires `Idempotency-Key`, matching `[A-Za-z0-9._:-]{1,128}`; missing/invalid keys return 400. Automatic toggling follows the PDF; durable request deduplication is a supplemental retry contract. Use a new key for each intended operation and reuse the same key when retrying a lost response. For the same platform staff ID, key and brand, retries return the first complete persisted Brand snapshot without another toggle or audit, even after later edits, toggles or deletion. Reusing that staff/key pair for another brand returns 409. Status, audit and request snapshot commit in one transaction; failed transactions can retry with the same key. Records have no automatic expiry, and replay still requires current platform authentication and authorization.
 
 Name/logo are required. The source has no name length maximum, so no business maximum is added; LONGTEXT retains physical limits. Optional description is limited to 30 Unicode code points, first letter to one uppercase A–Z, sort is nonnegative/default 0, and platform category associations are optional and deduplicated. New status=1 is supplemental; ordinary editing preserves state. Brands include the fields above, string `brandId`, integer `status` and creation/update times. `GET /mall4cloud_product/admin/brand/get_brand_by_category_id?categoryId=...` independently authorizes merchant/platform callers and returns enabled brands directly bound to the given platform category, ordered by sort/ID, without ancestor inference. Consumer `/ua/brand` APIs, image uploads and product-brand references remain unfinished; brand disabling does not claim to unpublish products.
 
 ### Migrations and verification boundary
 
-Flyway V7 creates `product_platform_attr` and category links; V8 creates `product_brand` and category links, preserving published V1–V6. Brand IDs use Leaf `product_brand`; platform/merchant attributes share allocation tag `product_attr` while using separate tables. Also apply `compose.platform.yaml` and provision platform identities/grants as described in deployment docs. Platform catalog tests cover database rules, realm isolation, HTTP contracts and audit boundaries; see [test instructions](../../../tests/README.en.md#platform-product-catalog-checks).
+Platform attribute and brand reads load category associations in batches of at most 500 records after reading their base rows, preserving record order and association order (attribute sort order/category ID; brand category ID).
+
+Flyway V7 creates `product_platform_attr` and category links; V8 creates `product_brand` and category links; V9 (`V9__brand_status_idempotency.sql`) creates `product_brand_status_request` keyed by `(staff_id,request_key)`, storing the first complete response without a brand foreign key so deletion does not erase retry history. Published V1–V8 migrations remain unchanged. Brand IDs use Leaf `product_brand`; platform/merchant attributes share allocation tag `product_attr` while using separate tables. Also apply `compose.platform.yaml` and provision platform identities/grants as described in deployment docs. Platform catalog tests cover database rules, realm isolation, HTTP contracts and audit boundaries; see [test instructions](../../../tests/README.en.md#platform-product-catalog-checks).
 
 ## Interface design records
 

@@ -157,13 +157,17 @@ docker compose @catalogArgs up -d --build leaf product
 | `POST` 基础路径 | `{name,description,logo,firstLetter,sortOrder,categoryIds}`，返回 `{brandId}` |
 | `PUT` 基础路径 | 创建字段加字符串 `brandId`，成功为空正文 |
 | `DELETE` 基础路径 | 字符串 `brandId`，成功为空正文 |
-| `PUT /update_brand_status` | 仅 `{brandId}`，服务在 0/1 之间切换并返回品牌；拒绝客户端 `status` |
+| `PUT /update_brand_status` | 必填请求头 `Idempotency-Key`，正文仅 `{brandId}`，服务在 0/1 之间切换并返回品牌；拒绝客户端 `status` |
+
+仅品牌状态接口要求 `Idempotency-Key`，格式为 `[A-Za-z0-9._:-]{1,128}`，缺失或非法返回 400。按当前状态自动切换遵循 PDF，持久化请求去重属于补充重试契约。每次新操作使用新 key，丢失响应重试时复用原 key。同一平台员工、同一 key、同一品牌返回首次持久化的完整 Brand 快照，不再次切换或写审计，即使品牌之后被编辑、切换或删除；同一员工/key 改用于其他品牌返回 409。状态、审计与去重快照在同一事务提交，事务失败可用原 key 重试。记录不自动过期；重放仍须通过当前平台身份和权限校验。
 
 品牌名称及 logo 必填，原文没有名称长度上限，不增加业务上限，LONGTEXT 仍有物理容量；描述可选最多 30 个 Unicode 码点，首字母严格单个大写 A–Z，排序缺省 0 且非负，关联平台分类可空、多选去重。新品牌默认 status=1 属补充约定，普通编辑不改变状态。品牌返回上述字段及字符串 `brandId`、整数 `status`、创建和更新时间。`GET /mall4cloud_product/admin/brand/get_brand_by_category_id?categoryId=...` 在独立商家/平台权限校验后，返回该平台分类直接绑定的已上架品牌，按排序和 ID 排列；不推断祖先绑定。尚未新增消费者 `/ua/brand` API、图片上传或商品品牌引用；品牌下架不声称级联下架商品。
 
 ### 本增量迁移与验证边界
 
-Flyway V7 创建 `product_platform_attr` 及分类关联，V8 创建 `product_brand` 及分类关联，保留已发布 V1–V6。品牌业务 ID 使用 Leaf `product_brand`；平台与商家属性共用 `product_attr` 发号标签、分表保存。部署还需叠加 `compose.platform.yaml` 并初始化平台身份及权限，见部署说明。平台目录测试覆盖数据库规则、身份分域、HTTP 契约及审计边界，执行方式见[测试说明](../../../tests/README.md#平台商品目录验证)。
+平台属性与品牌读取完成主记录查询后，按每批最多 500 条批量加载分类关联，保持记录顺序及关联顺序（属性按关联排序/分类 ID，品牌按分类 ID）。
+
+Flyway V7 创建 `product_platform_attr` 及分类关联，V8 创建 `product_brand` 及分类关联；V9（`V9__brand_status_idempotency.sql`）创建 `product_brand_status_request`，以 `(staff_id,request_key)` 为主键保存首次完整响应，不设置品牌外键，避免删除品牌清除重试历史。已发布 V1–V8 迁移保持不变。品牌业务 ID 使用 Leaf `product_brand`；平台与商家属性共用 `product_attr` 发号标签、分表保存。部署还需叠加 `compose.platform.yaml` 并初始化平台身份及权限，见部署说明。平台目录测试覆盖数据库规则、身份分域、HTTP 契约及审计边界，执行方式见[测试说明](../../../tests/README.md#平台商品目录验证)。
 
 ## 接口原文对照
 

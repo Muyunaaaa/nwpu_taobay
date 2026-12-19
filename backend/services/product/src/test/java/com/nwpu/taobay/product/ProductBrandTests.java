@@ -22,6 +22,7 @@ import org.springframework.http.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
@@ -44,7 +45,7 @@ class ProductBrandTests {
     private static final String BASE = "/mall4cloud_product/platform/brand";
     private static final ProductPlatformActor ACTOR = new ProductPlatformActor("9001", "1");
     @Autowired ProductBrands brands;
-    @Autowired JdbcTemplate db;
+    @MockitoSpyBean JdbcTemplate db;
     @Autowired TestRestTemplate http;
     @MockitoBean ProductPlatformAccess access;
     @MockitoBean ProductIds ids;
@@ -52,6 +53,7 @@ class ProductBrandTests {
     @BeforeEach
     void setup() {
         reset(access, ids);
+        db.update("DELETE FROM product_brand_status_request");
         db.update("DELETE FROM product_brand_category");
         db.update("DELETE FROM product_brand");
         db.update("DELETE FROM product_catalog_audit WHERE action LIKE 'BRAND_%'");
@@ -79,6 +81,7 @@ class ProductBrandTests {
 
     @AfterEach
     void cleanupFixtures() {
+        db.update("DELETE FROM product_brand_status_request");
         db.update("DELETE FROM product_brand_category");
         db.update("DELETE FROM product_brand");
         db.update("DELETE FROM product_category WHERE category_id IN(701,702,703)");
@@ -92,6 +95,8 @@ class ProductBrandTests {
             HttpMethod method, String path, Object body, String token) {
         var headers = new HttpHeaders();
         if (token != null) headers.setBearerAuth(token);
+        if (path.contains("/update_brand_status"))
+            headers.set("Idempotency-Key", "http-status-default");
         return http.exchange(path, method, new HttpEntity<>(body, headers), JsonNode.class);
     }
 
@@ -123,9 +128,11 @@ class ProductBrandTests {
         assertThat(brands.listByCategory("702"))
                 .extracting(ProductBrands.Brand::brandId)
                 .containsExactly(id);
-        assertThat(brands.toggle(ACTOR, id).status()).isZero();
+        assertThat(brands.toggle(ACTOR, id, java.util.UUID.randomUUID().toString()).status())
+                .isZero();
         assertThat(brands.listByCategory("702")).isEmpty();
-        assertThat(brands.toggle(ACTOR, id).status()).isEqualTo(1);
+        assertThat(brands.toggle(ACTOR, id, java.util.UUID.randomUUID().toString()).status())
+                .isEqualTo(1);
         assertThat(
                         db.queryForObject(
                                 "SELECT COUNT(*) FROM product_catalog_audit WHERE staff_id=9001 AND"
@@ -194,7 +201,11 @@ class ProductBrandTests {
                                                 brands.create(ACTOR, input("New", "702"));
                                         case "BRAND_UPDATE" ->
                                                 brands.update(ACTOR, id, input("Changed", "702"));
-                                        case "BRAND_STATUS" -> brands.toggle(ACTOR, id);
+                                        case "BRAND_STATUS" ->
+                                                brands.toggle(
+                                                        ACTOR,
+                                                        id,
+                                                        java.util.UUID.randomUUID().toString());
                                         default -> brands.delete(ACTOR, id);
                                     }
                                 })
@@ -219,13 +230,15 @@ class ProductBrandTests {
                     pool.submit(
                             () -> {
                                 start.await();
-                                return brands.toggle(ACTOR, id);
+                                return brands.toggle(
+                                        ACTOR, id, java.util.UUID.randomUUID().toString());
                             });
             var b =
                     pool.submit(
                             () -> {
                                 start.await();
-                                return brands.toggle(ACTOR, id);
+                                return brands.toggle(
+                                        ACTOR, id, java.util.UUID.randomUUID().toString());
                             });
             start.countDown();
             a.get(10, TimeUnit.SECONDS);
@@ -368,5 +381,160 @@ class ProductBrandTests {
         } finally {
             db.execute("ALTER TABLE product_catalog_audit DROP CHECK reject_brand_audit");
         }
+    }
+
+    @Test
+    void durableToggleReplayReturnsOriginalSnapshotAfterOtherChangesAndDeletion() {
+        String id = brands.create(ACTOR, input("Original", "701"));
+        var first = brands.toggle(ACTOR, id, "first");
+        assertThat(first.status()).isZero();
+        assertThat(brands.toggle(ACTOR, id, "first")).isEqualTo(first);
+        assertThat(brands.toggle(ACTOR, id, "second").status()).isEqualTo(1);
+        brands.update(ACTOR, id, input("Changed", "702"));
+        assertThat(brands.toggle(ACTOR, id, "first")).isEqualTo(first);
+        assertThat(brands.get(id).status()).isEqualTo(1);
+        String other = brands.create(ACTOR, input("Other"));
+        assertThatThrownBy(() -> brands.toggle(ACTOR, other, "first"))
+                .isInstanceOfSatisfying(
+                        ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode().value()).isEqualTo(409));
+        assertThat(brands.toggle(new ProductPlatformActor("9002", "1"), other, "first").status())
+                .isZero();
+        brands.delete(ACTOR, id);
+        assertThat(brands.toggle(ACTOR, id, "first")).isEqualTo(first);
+        assertThat(
+                        db.queryForObject(
+                                "SELECT COUNT(*) FROM product_catalog_audit WHERE staff_id=9001 AND"
+                                        + " action='BRAND_STATUS'",
+                                Integer.class))
+                .isEqualTo(2);
+    }
+
+    @Test
+    void failedAuditRollsBackKeyAndAllowsSuccessfulRetry() {
+        String id = brands.create(ACTOR, input("Retry"));
+        db.execute(
+                "ALTER TABLE product_catalog_audit ADD CONSTRAINT reject_brand_status_audit"
+                        + " CHECK(action <> 'BRAND_STATUS')");
+        try {
+            assertThatThrownBy(() -> brands.toggle(ACTOR, id, "retry-key"))
+                    .isInstanceOf(DataAccessException.class);
+        } finally {
+            db.execute("ALTER TABLE product_catalog_audit DROP CHECK reject_brand_status_audit");
+        }
+        assertThat(
+                        db.queryForObject(
+                                "SELECT COUNT(*) FROM product_brand_status_request", Integer.class))
+                .isZero();
+        assertThat(brands.get(id).status()).isEqualTo(1);
+        assertThat(brands.toggle(ACTOR, id, "retry-key").status()).isZero();
+        assertThat(brands.toggle(ACTOR, id, "retry-key").status()).isZero();
+        assertThat(
+                        db.queryForObject(
+                                "SELECT COUNT(*) FROM product_catalog_audit WHERE"
+                                        + " action='BRAND_STATUS'",
+                                Integer.class))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void concurrentSameKeyTogglesExactlyOnce() throws Exception {
+        String id = brands.create(ACTOR, input("Concurrent retry"));
+        var pool = Executors.newFixedThreadPool(2);
+        var start = new CountDownLatch(1);
+        try {
+            var a =
+                    pool.submit(
+                            () -> {
+                                start.await();
+                                return brands.toggle(ACTOR, id, "same-key");
+                            });
+            var b =
+                    pool.submit(
+                            () -> {
+                                start.await();
+                                return brands.toggle(ACTOR, id, "same-key");
+                            });
+            start.countDown();
+            assertThat(a.get(10, TimeUnit.SECONDS)).isEqualTo(b.get(10, TimeUnit.SECONDS));
+            assertThat(brands.get(id).status()).isZero();
+            assertThat(
+                            db.queryForObject(
+                                    "SELECT COUNT(*) FROM product_catalog_audit WHERE"
+                                            + " action='BRAND_STATUS'",
+                                    Integer.class))
+                    .isEqualTo(1);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void statusHttpRequiresOneCanonicalAsciiIdempotencyHeaderAndRetriesSameResponse() {
+        String id = brands.create(ACTOR, input("HTTP retry"));
+        for (String key : java.util.Arrays.asList(null, "", "bad key", "é", "x".repeat(129))) {
+            var headers = new HttpHeaders();
+            headers.setBearerAuth("platform");
+            if (key != null) headers.set("Idempotency-Key", key);
+            var response =
+                    http.exchange(
+                            BASE + "/update_brand_status",
+                            HttpMethod.PUT,
+                            new HttpEntity<>(Map.of("brandId", id), headers),
+                            JsonNode.class);
+            assertThat(response.getStatusCode().value()).isEqualTo(400);
+        }
+        var first =
+                request(
+                        HttpMethod.PUT,
+                        BASE + "/update_brand_status",
+                        Map.of("brandId", id),
+                        "platform");
+        var second =
+                request(
+                        HttpMethod.PUT,
+                        BASE + "/update_brand_status",
+                        Map.of("brandId", id),
+                        "platform");
+        assertThat(first.getStatusCode().value()).isEqualTo(200);
+        assertThat(second.getBody()).isEqualTo(first.getBody());
+        assertThat(brands.get(id).status()).isZero();
+    }
+
+    @Test
+    void categoryLinksLoadInBatchesOf500WithoutQueriesInsideRowMapper() {
+        for (int n = 1; n <= 1001; n++) {
+            db.update(
+                    "INSERT INTO product_brand(brand_id,name,description,logo,first_letter)"
+                            + " VALUES(?,'Batch','','/logo','B')",
+                    n);
+            db.update("INSERT INTO product_brand_category(brand_id,category_id) VALUES(?,701)", n);
+        }
+        clearInvocations(db);
+        var listed = brands.listByCategory("701");
+        assertThat(listed).hasSize(1001);
+        assertThat(listed).allSatisfy(b -> assertThat(b.categoryIds()).containsExactly("701"));
+        assertThat(linkQueries()).isEqualTo(3);
+        clearInvocations(db);
+        assertThat(brands.page(1, 100).records()).hasSize(100);
+        assertThat(linkQueries()).isEqualTo(1);
+    }
+
+    private long linkQueries() {
+        // JdbcTemplate's String overloads delegate through several other String overloads.
+        // Count only the final prepared-query boundary, once per actual JDBC execution.
+        return mockingDetails(db).getInvocations().stream()
+                .filter(
+                        i ->
+                                i.getMethod().getName().equals("query")
+                                        && i.getMethod().getParameterCount() == 3
+                                        && i.getMethod().getParameterTypes()[0]
+                                                == org.springframework.jdbc.core
+                                                        .PreparedStatementCreator.class
+                                        && i.getArguments()[0]
+                                                instanceof
+                                                org.springframework.jdbc.core.SqlProvider sql
+                                        && sql.getSql().contains("FROM product_brand_category"))
+                .count();
     }
 }
