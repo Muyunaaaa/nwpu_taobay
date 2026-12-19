@@ -126,6 +126,8 @@ The endpoint changes only name, selling prices, nondecreasing stock and sort ord
 
 ## Product deletion
 
+Deploy gateway and product together for this increment. The gateway disables local form parsing and preserves DELETE bodies for product to reject; updating product alone is insufficient.
+
 Reuse existing product/catalog and platform identity deployment with `product-db`; no migration, database, Leaf tag or initialization script is added. Through trusted RBAC provisioning, separately configure merchant and platform `product:spu:delete` resources bound exactly to `DELETE /mall4cloud_product/admin/spu`, with role/staff associations in each realm. Existing read, full-edit or quick-edit permissions do not automatically grant deletion. No default grants, accounts or products are created.
 
 Absent `X-Actor-Type` or `MERCHANT` selects merchant identity; `PLATFORM` selects independent platform identity. The header never replaces real Bearer authentication and resource authorization, and there is no fallback between realms. Platform deletion requires reachable platform/RBAC/auth services and existing shared-secret configuration. See the [deletion contract](../backend/services/product/README.en.md#product-deletion-product-db) for request, ownership, hard deletion and reference protection. Cart snapshots and ADD retry receipts survive deletion; shared volumes are retained. Standalone publication, violation approval, search, orders and frontend remain unfinished.

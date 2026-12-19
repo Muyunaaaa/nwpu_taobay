@@ -70,6 +70,8 @@ Podman 增加 `--engine podman`；自定义端口用 `--auth-url`、`--gateway-u
 
 ## 商品删除验证
 
+`ProductRouteTests` 通过真实网关与本地 HTTP fixture 检查固定长度/流式 DELETE 表单正文及查询串分别转发，防止正文被改写成查询参数；可运行 `sh backend/mvnw -f backend/pom.xml -pl gateway -am test`。
+
 准备 Docker 兼容运行时后，执行 `sh backend/mvnw -f backend/pom.xml -pl services/product -am test`（Windows 使用 `backend\mvnw.cmd`）。`ProductDeletionTests` 使用隔离 MySQL 与上游 fixture 检查商家/平台精确权限与身份分域、先鉴权再严格解析（含表单/流式正文及无效媒体类型）、跨店归属、平台删除无归属旧商品、已归属旧商品删除、多 SKU/属性引用清理及审计、重复删除 404、真实外键冲突和审计失败的整体回滚、等待目录/店铺锁后重新读取 SKU，以及购物车快照与 ADD 记录保留和失效报价。`ProductDeletionAvailabilityTests` 检查数据库/事务故障统一 503、不泄露连接细节并保留不缓存响应。测试不向共享开发库写入样例数据；运行结果记录在 PR/CI，提交前仍须执行完整后端 `verify`。这些检查不代表上下架审批、搜索、前端或订单支付已验收。
 
 ## 会员购物车验证

@@ -3,6 +3,10 @@ server:
 spring:
   application:
     name: gateway
+  mvc:
+    formcontent:
+      filter:
+        enabled: false
   cloud:
     gateway:
       server:

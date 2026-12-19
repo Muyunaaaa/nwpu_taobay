@@ -72,6 +72,8 @@ Run `sh backend/mvnw -f backend/pom.xml -pl services/product -am test` with a Do
 
 ## Product deletion checks
 
+`ProductRouteTests` uses the real gateway and a local HTTP fixture to check fixed-length/streamed DELETE form bodies and query strings are forwarded separately, preventing bodies from becoming query parameters. Run `sh backend/mvnw -f backend/pom.xml -pl gateway -am test`.
+
 Run `sh backend/mvnw -f backend/pom.xml -pl services/product -am test` with a Docker-compatible runtime available (Windows: `backend\mvnw.cmd`). `ProductDeletionTests` uses isolated MySQL/upstream fixtures to check exact merchant/platform authorization and realm separation, authorization before strict parsing (including form/streamed bodies and invalid media types), shop ownership, platform deletion of unknown-owner legacy products, deletion of owned legacy products, multi-SKU/attribute-reference cleanup and audits, repeated deletion returning 404, full rollback on real foreign-key conflicts or audit failure, current SKU rereads after catalog/shop lock waits, and retained cart snapshots/ADD receipts with invalid quotes. `ProductDeletionAvailabilityTests` checks database/transaction faults return 503 without connection details and retain no-store responses. Do not add sample data to shared development databases. Record results in PR/CI and run full backend `verify` before committing. These checks do not establish publication approval, search, frontend or order/payment acceptance.
 
 ## Member cart checks
