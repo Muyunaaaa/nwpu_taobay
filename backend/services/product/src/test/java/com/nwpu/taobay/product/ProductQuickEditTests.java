@@ -148,8 +148,12 @@ class ProductQuickEditTests {
         assertThat(product())
                 .containsEntry("name", "Edited 😀")
                 .containsEntry("sort_order", 32767)
-                .containsEntry("total_stock", 15L);
-        for (String key : List.of("name", "sort_order", "total_stock", "updated_at")) {
+                .containsEntry("total_stock", 15L)
+                .containsEntry(
+                        "content_revision",
+                        ((Number) beforeProduct.get("content_revision")).longValue() + 1);
+        for (String key :
+                List.of("name", "sort_order", "total_stock", "content_revision", "updated_at")) {
             beforeProduct.remove(key);
         }
         assertThat(product()).containsAllEntriesOf(beforeProduct);
