@@ -192,13 +192,13 @@ Flyway V7 创建 `product_platform_attr` 及分类关联，V8 创建 `product_br
 
 `skus` 至少一条，每条为 `{skuId?,specs,price,marketPrice?,stock}`；`specs` 以销售属性 ID 为键、选中值为值，必须精确匹配已选轴，不能重复组合，允许仅提交部分笛卡尔组合；无销售轴时必须且仅能有一个空 `specs` 的 SKU。价格以 JSON 数字、元单位输入（不接受字符串价格），售价必需大于 0，市场价可空、非空非负，必须能精确转为整数分且在有符号 64 位范围内，禁止舍入；库存为非负 32 位整数，总库存按 SKU 求和并校验 64 位溢出。每 SKU 售价、市场价分别保存为分，**暂不定义 SPU 聚合最低价格字段**：原文把最低销售价称为“商品市场价”，命名冲突待确认，不能擅自改成确定规则。
 
-创建不接受客户端 SKU ID，SPU/SKU 由 Leaf 发号。编辑已有规格组合须沿用原 SKU ID，旧 ID 不允许换成其他组合且库存不得减少；真正更换组合可删除旧组合并为新组合省略 ID，由服务分配。遗漏旧 SKU 表示删除，保留 ID 更新原行；遇不可删除的 SKU 引用返回 409。不能用其他商品或店铺的 SKU ID。完整编辑保留上架状态，不能借编辑重新上架违规下架商品。
+创建不接受客户端 SKU ID，SPU/SKU 由 Leaf 发号。规格组合身份同时包含属性来源、属性 ID 与值；同 ID 从平台属性切换为商家属性属于新组合。编辑已有规格组合须沿用原 SKU ID，旧 ID 不允许换成其他组合且库存不得减少；真正更换组合可删除旧组合并为新组合省略 ID，由服务分配。遗漏旧 SKU 表示删除，保留 ID 更新原行；遇不可删除的 SKU 引用返回 409。不能用其他商品或店铺的 SKU ID。完整编辑保留上架状态，不能借编辑重新上架违规下架商品。
 
 请求拒绝未知字段、重复 JSON 键、尾随 JSON 及未知/重复查询参数；客户端不能写 `shopId`、`published` 或汇总库存。格式/目录绑定错误 400，无效身份 401，无权限 403，跨店铺或不存在商品/SKU 404，引用冲突 409，授权/Leaf/数据库故障 503。
 
 ### 管理回读、引用与并发
 
-管理详情返回正文信息、字符串 `spuId`/`shopId`、布尔 `published`、字符串 `totalStock`、基本属性 `{attrId,name,value}` 及销售轴 `{attrId,source,name,values}` 快照。管理 SKU 返回 `skuId`、以属性 ID 为键的 `specs`、元 `price`/可空 `marketPrice`、字符串 `priceFen`/可空 `marketPriceFen` 和整数 `stock`；大整数分与汇总库存用字符串避免 JavaScript 精度损失。旧数据的新字段可空，不推测店铺归属。已有明确店铺归属的旧商品若缺少 `basic_attributes` 或 `sales_attributes` 任一快照，管理 GET/PUT 返回 409，要求运营显式迁移；不猜测属性 ID，也不静默丢弃旧规格。公共详情仍保留旧元价格和以名称为键的规格。现有公开详情 DTO、元价格和路径保持兼容，新商品上架后可由既有详情接口查询。主图映射到 `images.main`，有序轮播到 `images.thumbnails`，富文本到 `description`，`detail_images` 保持空数组、不从富文本推断；公开 SKU 的 `specs` 仍以属性名为键。
+管理详情返回正文信息、字符串 `spuId`/`shopId`、布尔 `published`、字符串 `totalStock`、基本属性 `{attrId,name,value}` 及销售轴 `{attrId,source,name,values}` 快照。管理 SKU 返回 `skuId`、以属性 ID 为键的 `specs`、元 `price`/可空 `marketPrice`、字符串 `priceFen`/可空 `marketPriceFen` 和整数 `stock`；大整数分与汇总库存用字符串避免 JavaScript 精度损失。旧数据的新字段可空，不推测店铺归属。已有明确店铺归属的旧商品若缺少 `basic_attributes` 或 `sales_attributes` 任一快照，管理 GET/PUT 返回 409，要求运营显式迁移；快照与 SKU 规格键或可选值不一致也返回 409。不猜测属性 ID，也不静默丢弃旧规格。公共详情仍保留旧元价格和以名称为键的规格。现有公开详情 DTO、元价格和路径保持兼容，新商品上架后可由既有详情接口查询。主图映射到 `images.main`，有序轮播到 `images.thumbnails`，富文本到 `description`，`detail_images` 保持空数组、不从富文本推断；公开 SKU 的 `specs` 仍以属性名为键。
 
 写入在全局目录锁→本店锁的固定顺序及同一 MySQL 事务内进行。创建及仍上架商品的编辑要求分类含祖先、所填品牌启用；已下架商品可保留禁用但仍存在且归属/关联正确的分类品牌修改资料，编辑后仍下架。品牌可不填，填写时须直接绑定所选平台分类。商品、SKU、属性快照/引用及操作员审计共同提交，审计失败回滚。已有商品引用的品牌、平台属性或本店销售属性不允许删除（409）；目录编辑不改写商品既有快照，商品再次完整编辑按当前目录重校验。分类下架与商品录入共用锁，避免并发插入漏过下架。
 

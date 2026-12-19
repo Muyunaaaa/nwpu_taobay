@@ -787,7 +787,7 @@ class ProductPublicationTests {
                     + " VALUES(31,77,'Legacy','Legacy details','[]','[]',TRUE)");
         db.update(
                 "INSERT INTO product_sku(sku_id,spu_id,specs,price,available_stock)"
-                    + " VALUES(32,31,'{\"Legacy color\":\"red\"}',1.25,5)");
+                        + " VALUES(32,31,'{\"Legacy color\":\"red\"}',1.25,5)");
         status(409, () -> publication.get(ACTOR, "31"));
         status(409, () -> publication.update(ACTOR, "31", input()));
         assertThat(request(HttpMethod.GET, BASE + "?spuId=31", null, "merchant").getStatusCode())
@@ -806,15 +806,124 @@ class ProductPublicationTests {
         status(409, () -> publication.get(ACTOR, "31"));
         db.update(
                 "UPDATE product_spu SET basic_attributes=NULL,sales_attributes='[]' WHERE"
-                    + " spu_id=31");
+                        + " spu_id=31");
         status(409, () -> publication.get(ACTOR, "31"));
         assertThat(
                         db.queryForObject(
                                 "SELECT JSON_UNQUOTE(JSON_EXTRACT(specs,'$.\"Legacy color\"')) FROM"
-                                    + " product_sku WHERE sku_id=32",
+                                        + " product_sku WHERE sku_id=32",
                                 String.class))
                 .isEqualTo("red");
         assertThat(count("product_catalog_audit")).isZero();
+    }
+
+    @Test
+    void changingAttributeSourceRequiresANewSkuEvenWhenIdsAndValuesMatch() {
+        String id =
+                publication.create(
+                        ACTOR,
+                        input(
+                                List.of(size()),
+                                List.of(sku(null, Map.of("902", "S"), "1", null, 5))));
+        String old = publication.get(ACTOR, id).skus().get(0).skuId();
+        db.update(
+                "INSERT INTO product_category(category_id,shop_id,name,image,level,path)"
+                        + " VALUES(703,0,'Other platform','/p',0,'[\"703\"]')");
+        db.update(
+                "INSERT INTO product_shop_attr(attr_id,shop_id,name,description,values_json)"
+                        + " VALUES(902,77,'Merchant size','','[\"S\",\"M\"]')");
+        var original = input();
+        var edit =
+                new Input(
+                        original.name(),
+                        original.sellingPoints(),
+                        "703",
+                        "712",
+                        null,
+                        null,
+                        original.mainImage(),
+                        original.carouselImages(),
+                        original.description(),
+                        List.of(),
+                        List.of(size()),
+                        List.of(sku(old, Map.of("902", "S"), "1", null, 5)));
+        status(400, () -> publication.update(ACTOR, id, edit));
+        assertThat(publication.get(ACTOR, id).salesAttributes().get(0).source())
+                .isEqualTo("PLATFORM");
+        var replacement =
+                new Input(
+                        edit.name(),
+                        edit.sellingPoints(),
+                        edit.platformCategoryId(),
+                        edit.shopCategoryId(),
+                        null,
+                        null,
+                        edit.mainImage(),
+                        edit.carouselImages(),
+                        edit.description(),
+                        edit.basicAttributes(),
+                        edit.salesAttributes(),
+                        List.of(sku(null, Map.of("902", "S"), "1", null, 1)));
+        publication.update(ACTOR, id, replacement);
+        var result = publication.get(ACTOR, id);
+        assertThat(result.salesAttributes().get(0).source()).isEqualTo("MERCHANT");
+        assertThat(result.skus().get(0).skuId()).isNotEqualTo(old);
+    }
+
+    @Test
+    void allocatedIdCannotOverwriteAnOmittedSku() {
+        String id = publication.create(ACTOR, input());
+        var before = publication.get(ACTOR, id);
+        doReturn(before.skus().get(0).skuId()).when(ids).next("sku");
+        status(
+                503,
+                () ->
+                        publication.update(
+                                ACTOR,
+                                id,
+                                input(
+                                        List.of(size()),
+                                        List.of(sku(null, Map.of("902", "S"), "1", null, 0)))));
+        assertThat(publication.get(ACTOR, id)).isEqualTo(before);
+        assertThat(count("product_catalog_audit")).isEqualTo(1);
+    }
+
+    @Test
+    void mismatchedLegacySpecificationSnapshotsCannotBeReadOrOverwritten() {
+        String id =
+                publication.create(
+                        ACTOR,
+                        input(
+                                List.of(size()),
+                                List.of(sku(null, Map.of("902", "S"), "1", null, 5))));
+        for (String specs :
+                List.of(
+                        "{}",
+                        "{\"Old size\":\"S\"}",
+                        "{\"Size\":\"S\",\"Other\":\"x\"}",
+                        "{\"Size\":\"unknown\"}")) {
+            db.update("UPDATE product_sku SET specs=? WHERE spu_id=?", specs, id);
+            status(409, () -> publication.get(ACTOR, id));
+            status(409, () -> publication.update(ACTOR, id, input()));
+            assertThat(count("product_catalog_audit")).isEqualTo(1);
+        }
+        db.update("UPDATE product_spu SET sales_attributes='[]' WHERE spu_id=?", id);
+        db.update("UPDATE product_sku SET specs='{\"Size\":\"S\"}' WHERE spu_id=?", id);
+        status(409, () -> publication.get(ACTOR, id));
+    }
+
+    @Test
+    void ownershipAndMigrationErrorsPrecedeLeafAvailabilityWithoutAllocatingIds() {
+        String id = publication.create(ACTOR, input());
+        clearInvocations(ids);
+        doThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE))
+                .when(ids)
+                .next(anyString());
+        status(404, () -> publication.update(OTHER, id, input()));
+        status(404, () -> publication.update(ACTOR, "999", input()));
+        db.update("UPDATE product_spu SET sales_attributes=NULL WHERE spu_id=?", id);
+        status(409, () -> publication.update(ACTOR, id, input()));
+        verifyNoInteractions(ids);
     }
 
     @Test
