@@ -122,7 +122,13 @@ Flyway V10 adds product publication fields, attribute references and exact per-S
 
 Reuse product/catalog deployment and `product-db`; no migration, database, Leaf tag or initialization script is added. Through trusted RBAC provisioning, separately grant merchant `product:spu:update_data` bound exactly to `PUT /mall4cloud_product/m/spu/update_spu_data`, with role/staff associations. Existing full-edit grants do not automatically authorize this path. No default grants or accounts are created.
 
-The endpoint changes only name, selling prices, nondecreasing stock and sort order, retaining publication state and SKU identities. See the [quick-edit contract](../backend/services/product/README.en.md#merchant-product-quick-editing-product-db) for method, partial-update DTO and errors. This configuration does not complete management search, standalone publication/deletion, violation re-listing approval or frontend flows.
+The endpoint changes only name, selling prices, nondecreasing stock and sort order, retaining publication state and SKU identities. See the [quick-edit contract](../backend/services/product/README.en.md#merchant-product-quick-editing-product-db) for method, partial-update DTO and errors. This configuration does not complete management search, standalone publication, violation re-listing approval or frontend flows.
+
+## Product deletion
+
+Reuse existing product/catalog and platform identity deployment with `product-db`; no migration, database, Leaf tag or initialization script is added. Through trusted RBAC provisioning, separately configure merchant and platform `product:spu:delete` resources bound exactly to `DELETE /mall4cloud_product/admin/spu`, with role/staff associations in each realm. Existing read, full-edit or quick-edit permissions do not automatically grant deletion. No default grants, accounts or products are created.
+
+Absent `X-Actor-Type` or `MERCHANT` selects merchant identity; `PLATFORM` selects independent platform identity. The header never replaces real Bearer authentication and resource authorization, and there is no fallback between realms. Platform deletion requires reachable platform/RBAC/auth services and existing shared-secret configuration. See the [deletion contract](../backend/services/product/README.en.md#product-deletion-product-db) for request, ownership, hard deletion and reference protection. Cart snapshots and ADD retry receipts survive deletion; shared volumes are retained. Standalone publication, violation approval, search, orders and frontend remain unfinished.
 
 ## Member cart foundation
 
