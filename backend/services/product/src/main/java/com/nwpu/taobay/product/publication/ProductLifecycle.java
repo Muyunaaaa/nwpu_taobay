@@ -86,9 +86,7 @@ public class ProductLifecycle {
         if ("VIOLATION".equals(status)) {
             text(reason);
             if ("BLOCKED".equals(row.get("moderation_state"))
-                    && Objects.equals(reason, row.get("violation_reason"))
-                    && row.get("submitted_revision") == null
-                    && row.get("review_decision") == null) return;
+                    && Objects.equals(reason, row.get("violation_reason"))) return;
             db.update(
                     "UPDATE product_spu SET"
                         + " published=FALSE,moderation_state='BLOCKED',violation_reason=?,submitted_revision=NULL,application_text=NULL,review_decision=NULL,review_note=NULL,requested_at=NULL,reviewed_at=NULL"

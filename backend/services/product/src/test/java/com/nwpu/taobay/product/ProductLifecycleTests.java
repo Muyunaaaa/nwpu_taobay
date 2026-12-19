@@ -302,6 +302,12 @@ class ProductLifecycleTests {
         assertThat(rejected.reviewDecision()).isEqualTo("REJECTED");
         assertThat(rejected.reviewNote()).isEqualTo("Fix the details");
         assertThat(rejected.submittedRevision()).isEqualTo("1");
+        var rejectedRow = product();
+        long rejectedAudits = audits();
+        block();
+        assertThat(product()).isEqualTo(rejectedRow);
+        assertThat(lifecycle.get(ACTOR, spu)).isEqualTo(rejected);
+        assertThat(audits()).isEqualTo(rejectedAudits);
         status(409, () -> lifecycle.apply(ACTOR, spu, "1", "Try again"));
         quickEdit();
         var pending = apply("Details fixed");
