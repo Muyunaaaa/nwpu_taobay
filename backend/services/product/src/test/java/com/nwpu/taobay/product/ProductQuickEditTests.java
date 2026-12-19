@@ -262,6 +262,39 @@ class ProductQuickEditTests {
     }
 
     @Test
+    void foreignSkuAlwaysReturns404BeforeStockValidationRegardlessOfOrder() {
+        var before = snapshot();
+        var decrease = sku(RED, "99", 1);
+        var foreign = sku("202", "99", null);
+        for (var skus : List.of(List.of(decrease, foreign), List.of(foreign, decrease))) {
+            status(404, () -> edit.update(ACTOR, SPU, new Input("Denied", 4, skus)));
+            assertThat(snapshot()).isEqualTo(before);
+        }
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM product_catalog_audit", Long.class))
+                .isZero();
+    }
+
+    @Test
+    void missingBodyStillRequiresLiveAuthorizationBeforeReturning400() {
+        var before = snapshot();
+        for (String token : new String[] {null, "member", "platform", "forbidden", "merchant"}) {
+            int expected = "merchant".equals(token) ? 400 : "forbidden".equals(token) ? 403 : 401;
+            var response = request(PATH, null, token);
+            assertThat(response.getStatusCode().value()).as("token %s", token).isEqualTo(expected);
+            assertThat(response.getHeaders().getCacheControl()).isEqualTo("no-store");
+            verify(access)
+                    .require(
+                            token == null ? null : "Bearer " + token,
+                            "product:spu:update_data",
+                            "PUT",
+                            PATH);
+        }
+        assertThat(snapshot()).isEqualTo(before);
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM product_catalog_audit", Long.class))
+                .isZero();
+    }
+
+    @Test
     void legacyIncompleteMetadataRemainsConflictRatherThanInventingPublicationData() {
         var before = db.queryForMap("SELECT * FROM product_spu WHERE spu_id=301");
         status(409, () -> edit.update(ACTOR, "301", new Input("Legacy", null, null)));
