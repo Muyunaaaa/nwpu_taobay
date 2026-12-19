@@ -8,7 +8,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
-/** Serialize password checks per phone so concurrent requests cannot bypass the fifth failure. */
+/** Serialize password checks per realm and account so concurrent requests cannot bypass the fifth failure. */
 @Service
 public class LoginAttempts {
     private static final DefaultRedisScript<Long> BEGIN = new DefaultRedisScript<>("""
@@ -23,6 +23,7 @@ public class LoginAttempts {
                 redis.call('DEL', KEYS[1])
             elseif ARGV[2] == 'INVALID' then
                 count = redis.call('INCR', KEYS[1])
+                if count == 1 and tonumber(ARGV[3]) > 0 then redis.call('EXPIRE', KEYS[1], ARGV[3]) end
                 if count >= 5 then redis.call('EXPIRE', KEYS[1], 900) end
             end
             redis.call('DEL', KEYS[2])
@@ -36,9 +37,13 @@ public class LoginAttempts {
 
     public LoginAttempts(StringRedisTemplate redis) { this.redis = redis; }
 
-    public String begin(String phone) {
+    public String begin(String phone) { return beginKeys(keys(phone)); }
+
+    public String beginMerchant(String username) { return beginKeys(merchantKeys(username)); }
+
+    private String beginKeys(List<String> keys) {
         String lease = UUID.randomUUID().toString();
-        Long result = redis.execute(BEGIN, keys(phone), lease);
+        Long result = redis.execute(BEGIN, keys, lease);
         if (Long.valueOf(-1).equals(result)) throw locked();
         if (!Long.valueOf(1).equals(result)) {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "A login attempt is already in progress");
@@ -47,7 +52,15 @@ public class LoginAttempts {
     }
 
     public void finish(String phone, String lease, String result) {
-        Long count = redis.execute(FINISH, keys(phone), lease, result);
+        finishKeys(keys(phone), lease, result, 0);
+    }
+
+    public void finishMerchant(String username, String lease, String result) {
+        finishKeys(merchantKeys(username), lease, result, 600);
+    }
+
+    private void finishKeys(List<String> keys, String lease, String result, int windowSeconds) {
+        Long count = redis.execute(FINISH, keys, lease, result, Integer.toString(windowSeconds));
         if (count == null || count < 0) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Login attempt expired; retry");
         }
@@ -56,6 +69,15 @@ public class LoginAttempts {
 
     public void release(String phone, String lease) {
         redis.execute(RELEASE, List.of(keys(phone).get(1)), lease);
+    }
+
+    public void releaseMerchant(String username, String lease) {
+        redis.execute(RELEASE, List.of(merchantKeys(username).get(1)), lease);
+    }
+
+    private static List<String> merchantKeys(String username) {
+        String base = "merchant:login:{" + username + "}";
+        return List.of(base + ":failures", base + ":lease");
     }
 
     private static ResponseStatusException locked() {

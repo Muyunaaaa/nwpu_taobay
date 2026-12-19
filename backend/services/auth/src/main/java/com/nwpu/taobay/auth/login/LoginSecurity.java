@@ -1,6 +1,9 @@
 package com.nwpu.taobay.auth.login;
 
 import java.time.Clock;
+import com.nwpu.taobay.auth.merchant.MerchantSessions;
+import org.springframework.security.oauth2.server.resource.introspection.BadOpaqueTokenException;
+import org.springframework.security.oauth2.server.resource.introspection.OpaqueTokenIntrospector;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -18,7 +21,7 @@ public class LoginSecurity {
     Clock loginClock() { return Clock.systemUTC(); }
 
     @Bean
-    SecurityFilterChain authSecurity(HttpSecurity http, LoginSessions sessions) throws Exception {
+    SecurityFilterChain authSecurity(HttpSecurity http, LoginSessions sessions, MerchantSessions merchants) throws Exception {
         AuthenticationEntryPoint entry = (request, response, failure) -> {
             boolean unavailable = failure instanceof AuthenticationServiceException;
             response.setStatus(unavailable ? 503 : 401);
@@ -28,6 +31,10 @@ public class LoginSecurity {
                     ? "{\"status\":503,\"detail\":\"Session storage unavailable\"}"
                     : "{\"status\":401,\"detail\":\"Valid bearer token required\"}");
         };
+        OpaqueTokenIntrospector realms = token -> {
+            try { return sessions.introspect(token); }
+            catch (BadOpaqueTokenException invalidMember) { return merchants.introspect(token); }
+        };
         return http.csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(access -> access
@@ -35,13 +42,14 @@ public class LoginSecurity {
                         .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                         .requestMatchers(HttpMethod.POST, "/mall4cloud_auth/ua/login",
                                 "/mall4cloud_auth/ua/sms/send", "/internal/registration-codes/consume",
-                                "/internal/member-sessions/introspect").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/mall4cloud_auth/a/session").hasRole("MEMBER")
+                                "/internal/member-sessions/introspect", "/internal/merchant-sessions/introspect",
+                                "/mall4cloud_auth/ua/captcha/get", "/mall4cloud_auth/ua/captcha/check").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/mall4cloud_auth/a/session").hasAnyRole("MEMBER", "MERCHANT")
                         .requestMatchers(HttpMethod.POST, "/mall4cloud_auth/ua/token/refresh",
-                                "/mall4cloud_auth/ua/login_out").hasRole("MEMBER")
+                                "/mall4cloud_auth/ua/login_out").hasAnyRole("MEMBER", "MERCHANT")
                         .anyRequest().denyAll())
                 .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(entry))
-                .oauth2ResourceServer(server -> server.opaqueToken(opaque -> opaque.introspector(sessions))
+                .oauth2ResourceServer(server -> server.opaqueToken(opaque -> opaque.introspector(realms))
                         .authenticationEntryPoint(entry)
                         .withObjectPostProcessor(new ObjectPostProcessor<BearerTokenAuthenticationFilter>() {
                             @Override

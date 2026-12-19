@@ -4,7 +4,7 @@
 
 职责：登录、退出、刷新令牌、验证码。不负责角色授权或消费者注册。
 
-设计接口前缀：`/mall4cloud_auth`。接口表中的代表路径或路径族：ua/login、ua/login_out、ua/captcha。消费者密码登录、退出和刷新令牌已实现，见下文；商户/平台登录、图形验证码仍待实现。
+设计接口前缀：`/mall4cloud_auth`。接口表中的代表路径或路径族：ua/login、ua/login_out、ua/captcha。消费者密码登录及商家密码后滑块登录、退出和刷新令牌已实现，见下文；平台登录仍待实现。
 
 - IDEA 入口：`com.nwpu.taobay.auth.AuthApplication`。
 - 默认端口：9101；可通过 `SERVER_PORT` 修改。
@@ -54,6 +54,32 @@ auth 数据库新增 Flyway `V1__create_member_login_audit.sql`。凭据通过�
 `POST /internal/member-sessions/introspect` 接收 `{"token":"<会员令牌>"}`，必须携带独立登录服务密钥对应的 `X-Login-Service-Token`。该路径不在网关公开前缀内，服务自身也检查密钥。有效会话返回 200 `{"active":true,"memberId":"..."}`；过期、撤销、已刷新或格式错误的令牌返回 200 `{"active":false,"memberId":null}`。密钥错误或未配置返回 403，Redis 故障返回 503。响应不缓存、不回显令牌，不输出令牌日志；DTO 字符串表示已脱敏。
 
 此为已有 Redis 会话的补充内部契约，不是通用 OAuth 授权服务器或完整 RFC 7662 端点。user 通过 Feign 实时调用，再检查自身会员账号状态与数据归属。auth 不向 user 分发 Redis 凭据，user 不跨库读取会话。刷新、退出与过期使用同一 Redis 状态，无认证结果缓存延迟。接口验证覆盖真实 Redis 的过期、刷新、退出、服务鉴权和存储故障。
+
+### 商家密码后滑块登录
+
+依据[设计 §3.4.1（第 58 页）](../../../docs/网上商城系统--概要设计说明书.pdf#page=58)的“先校验用户名密码，再触发滑块验证码”、接口表 §4.2.1、§5.2/5.4.2 与 §7，以及[需求 §3.4.9（第 69–71 页）](../../../docs/网上商城系统--软件需求规格说明书.pdf#page=69)的商家账号规则。multishop 保存和校验商家凭据，auth 通过 Feign 调用，不读取店铺数据库。消费者原有请求无需增加字段；商家必须显式选择独立账号域。
+
+| 方法与路径 | 请求/结果 |
+|---|---|
+| `POST /mall4cloud_auth/ua/login` | `{"actorType":"MERCHANT","username":"shop_user","password":"Example_123"}`；密码通过只返回 `actorType: "MERCHANT"`、`nextAction: "SLIDER"`、一次性 `loginTicket` 和 `expiresIn: 120`，不签发访问令牌 |
+| `POST /mall4cloud_auth/ua/captcha/get` | `{"loginTicket":"..."}`；消费该 ticket，返回 `verificationTicket`、剩余 `expiresIn` 和 Tianai `captcha` 图形数据 |
+| `POST /mall4cloud_auth/ua/captcha/check` | `{"verificationTicket":"...","track":{...}}`；`track` 使用 Tianai `ImageCaptchaTrack` 的图像尺寸、起止时间及拖动轨迹字段；验证通过才返回 Bearer 令牌 |
+| `GET /mall4cloud_auth/a/session` | 商家 Bearer 返回 `{"actorType":"MERCHANT","staffId":"...","shopId":"...","loginTime":...}` |
+| `POST /mall4cloud_auth/ua/token/refresh` / `POST /mall4cloud_auth/ua/login_out` | 商家 Bearer 分别旋转令牌/撤销本次会话；刷新后旧令牌立即失效，退出返回 204 |
+
+两阶段 ticket 共用首次密码通过后的 **120 秒总期限**，取图不会重新延长期限；每阶段原子单次消费。已消费、错误或过期返回 401，ticket 消费后取图或验证失败，需重新进行密码认证。严格验证字符串 JSON 字段，商家请求混入 `phone`、消费者请求混入 `username`、不支持的账号域或非法轨迹返回 400。商家身份包含字符串 `staffId`、`shopId`、`credentialVersion`；取图前、滑块通过后及每次商家会话校验都会通过 Feign 向 multishop 重新确认账号存在、启用、店铺归属及版本。账号每次保存均推进版本，禁用、删除或版本变化使原 challenge 与 session 无效。店铺启用状态模型仍待实现，当前检查不代表已经验证店铺运营状态。
+
+商家密码失败使用独立 Redis 命名空间：自首次失败起的 10 分钟窗口内第 5 次失败冻结 15 分钟，同一账号校验租约 15 秒；成功密码校验清除失败记录，依赖故障不计次。第 5 次失败和冻结期返回 423，并发校验返回 429。设计 §7 给出“10 分钟内连续失败 5 次临时冻结”的示例；冻结 15 分钟、租约 15 秒、ticket 时限及单次消费属于补充实现参数，不套用消费者的无窗口连续错误规则。
+
+滑块使用 Tianai Captcha **1.5.6** 真实生成与匹配，Redis 缓存支持跨 auth 节点，不依赖本机内存缓存。没有生产绕过开关。可用 `merchant.captcha.background-resources`（环境变量 `MERCHANT_CAPTCHA_BACKGROUND_RESOURCES`）配置以逗号分隔的 `classpath:` / `file:` 背景资源，默认使用依赖内置素材；`file:` 路径须在容器内可读。前端滑块组件与登录跳转页面尚未实现。
+
+会员与商家复用 `OpaqueSessions` 的原子令牌存储机制，但 Redis 命名空间隔离；保留既有会员令牌格式、键、刷新和退出契约。商家令牌同样单次有效 15 分钟、最长延续至首次登录后 24 小时。`ROLE_MERCHANT` 仅标识身份，**不授予商品、员工或按钮操作权限**；业务接口仍须通过 RBAC 和店铺数据权限校验。
+
+auth 新增 Flyway `V2__create_merchant_login_audit.sql`，仅在滑块成功且账号有效后，先记录员工、店铺、凭据版本、时间、连接来源 IP 和设备，再签发令牌；审计失败不签发。原 V1 不修改。依赖故障返回 503，不能继续认证。跨 MySQL/Redis 无事务、来源 IP 的可信代理链限制与消费者登录相同。
+
+`POST /internal/merchant-sessions/introspect` 接收 `{"token":"<商家令牌>"}`，要求 `X-Login-Service-Token`。有效时返回 `{"active":true,"identity":{"staffId":"...","shopId":"...","credentialVersion":"..."}}`，无效时返回 `{"active":false,"identity":null}`。不接受会员令牌；非字符串 token 返回 400，密钥缺失或错误 403，依赖故障 503。该路径位于网关公开前缀之外、禁止缓存，也不向业务服务分发 Redis 凭据。
+
+配置 `MULTISHOP_URL`（默认 `http://localhost:9103`）与 auth/multishop 共享的 `LOGIN_SERVICE_TOKEN`（至少 32 字符）。本地完整登录部署须同时使用 [registration](../../../deploy/compose.registration.yaml) 与 [multishop](../../../deploy/compose.multishop.yaml) 覆盖文件，见[部署说明](../../../deploy/README.md#商家登录可选覆盖配置)。这不创建默认商家账号或管理员，也不代表完整 RBAC、员工管理或商城交易链路已经完成。
 
 ## 接口原文对照
 

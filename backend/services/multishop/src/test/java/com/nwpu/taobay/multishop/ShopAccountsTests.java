@@ -288,4 +288,41 @@ class ShopAccountsTests {
         assertThatThrownBy(() -> accounts.updateAccount(1, 101, STAFF, "user", null, -1))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void credentialVersionsRejectPreviousIdentityAfterUpdatesDisablingAndDeletion() {
+        staff(101, STAFF, "E01");
+        accounts.createAccount(1, 101, STAFF, "seller_1", "pass_1", 1);
+        assertThat(accounts.verifyPassword("seller_1", "pass_1").orElseThrow().credentialVersion()).isEqualTo("1");
+        assertThat(accounts.activeIdentity(STAFF, 102, 1)).isEmpty();
+        accounts.updateAccount(1, 101, STAFF, "seller_1", "next_1", 1);
+        assertThat(accounts.activeIdentity(STAFF, 101, 1)).isEmpty();
+        assertThat(accounts.verifyPassword("seller_1", "next_1").orElseThrow().credentialVersion()).isEqualTo("2");
+        accounts.updateAccount(1, 101, STAFF, "seller_1", null, 0);
+        assertThat(accounts.activeIdentity(STAFF, 101, 2)).isEmpty();
+        assertThat(accounts.activeIdentity(STAFF, 101, 3)).isEmpty();
+        accounts.updateAccount(1, 101, STAFF, "seller_1", null, 1);
+        assertThat(accounts.activeIdentity(STAFF, 101, 4)).isPresent();
+        accounts.deleteStaff(1, 101, STAFF);
+        assertThat(accounts.activeIdentity(STAFF, 101, 4)).isEmpty();
+    }
+
+    @Test
+    void internalAccountInspectionRequiresSecretAndStrictStringIdentityFields() {
+        staff(101, STAFF, "E01");
+        accounts.createAccount(1, 101, STAFF, "seller_1", "pass_1", 1);
+        String path = "/internal/shop-accounts/inspect";
+        var body = Map.of("staffId", Long.toString(STAFF), "shopId", "101", "credentialVersion", "1");
+        assertThat(http.postForEntity(path, body, String.class).getStatusCode().value()).isEqualTo(403);
+        var headers = new HttpHeaders(); headers.set("X-Login-Service-Token", SECRET);
+        var result = http.postForEntity(path, new HttpEntity<>(body, headers), JsonNode.class);
+        assertThat(result.getBody().path("active").booleanValue()).isTrue();
+        assertThat(http.postForEntity(path, new HttpEntity<>(Map.of("staffId", STAFF, "shopId", "101",
+                "credentialVersion", "1"), headers), String.class).getStatusCode().value()).isEqualTo(400);
+        assertThat(http.postForEntity(path, new HttpEntity<>(Map.of("staffId", Long.toString(STAFF), "shopId", "102",
+                "credentialVersion", "1"), headers), JsonNode.class).getBody().path("active").booleanValue()).isFalse();
+        accounts.updateAccount(1, 101, STAFF, "seller_1", null, 0);
+        assertThat(http.postForEntity(path, new HttpEntity<>(body, headers), JsonNode.class)
+                .getBody().path("active").booleanValue()).isFalse();
+    }
 }
