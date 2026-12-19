@@ -13,6 +13,27 @@
 - [服务边界与待设计接口](../../../docs/service-map.md)。
 
 
+## 平台员工账号基础（platform-db）
+
+依据[需求 §3.5.8（第 94–96 页）](../../../docs/网上商城系统--软件需求规格说明书.pdf#page=94)、[设计 §3.5.9（第 77 页）](../../../docs/网上商城系统--概要设计说明书.pdf#page=77)、§5.2/5.4.2 与安全设计 §7。本轮提供内部账号存储、凭据和当前版本验证，以及可信 Java 配置边界；原接口表所指公开员工列表、档案 CRUD、账号设置及本人信息接口尚未实现。角色关联由 RBAC 负责，不因创建平台账号而自动授予权限。
+
+原文字段约束：昵称和头像必填，昵称明确“无长度限制”；员工编号用于唯一标识，联系方式用于记录电话，未要求必填或限定中国手机号格式；角色可多选。用户名为 4–16 位数字、字母、下划线且不能为纯数字。平台密码仅要求 **6–16 位**，不套用商家密码字符集规则，允许纯数字、符号及 Unicode 字符；本实现按 Unicode 码点计长度。状态默认启用（1），禁用为 0。
+
+`PlatformAccounts` 将档案与可选账号分表保存。昵称用 LONGTEXT 保存，不增加业务长度校验；头像必填、存 TEXT；电话可空且不套手机号正则。补充实现约定：员工编号可空，空白归 null，非空编号在平台域内以数据库二进制排序规则唯一、最多 255 个 Unicode 码点；用户名在独立平台域内唯一且区分大小写。文本仍受数据库类型的物理容量限制。两份 PDF 未指定这些表名、唯一域、长度计数方式、内部 HTTP 方法/DTO/状态码或凭据版本。
+
+可信 Java 方法 `createStaff/createAccount/updateAccount/deleteStaff` 要求正整数操作员与员工 ID；调用方必须先真实认证平台操作员、校验对应平台 RBAC 权限，并从 Leaf 获取新员工业务 ID。`actorId` 只是审计信息，不能作为授权证据。首次配置也须由明确受信的操作流程执行，没有 HTTP bootstrap、默认管理员、自动密码或自助提权接口。写入和审计处于同一 MySQL 事务；审计保存操作者、目标、时间、动作和内容，不保存密码或散列。审计技术 ID 使用 UUID，与业务 Leaf ID 分开。
+
+密码使用独立盐的 BCrypt 保存。内部账号更新时 null 密码保留散列，空密码拒绝；每次保存均增加正整数 `credential_version`，使旧 challenge/session 不再通过实时版本校验。禁用、删除同样失效，删除档案级联删除账号。凭据比较后再次检查账号启用状态及版本，不把旧查询快照直接视作有效身份。
+
+| 内部接口 | 请求及结果 |
+|---|---|
+| `POST /internal/platform-accounts/verify` | 字符串 `{username,password}`；有效为 `{"status":"VALID","identity":{"staffId":"...","credentialVersion":"..."}}`，错误、不存在或禁用均为 `{"status":"INVALID","identity":null}` |
+| `POST /internal/platform-accounts/inspect` | 正整数字符串 `{staffId,credentialVersion}`；存在、启用且版本匹配为 `{"active":true,"identity":{"staffId":"...","credentialVersion":"..."}}`，否则 `{"active":false,"identity":null}` |
+
+两接口均要求 `X-Login-Service-Token` 匹配至少 32 字符的 `LOGIN_SERVICE_TOKEN`；缺失、配置不足或不匹配返回 403，字段格式错误 400，数据库故障 503。成功响应禁止缓存，不回显凭据。身份没有 `shopId`，不能用商家或消费者身份伪装；这些路径位于网关公开前缀之外，服务本身验证密钥，服务间还应使用私网/TLS。其余公开管理路径默认拒绝。
+
+默认不连接数据库。启用 `SPRING_PROFILES_ACTIVE=platform-db`，设置 `PLATFORM_DB_URL`（默认 `jdbc:mysql://localhost:3307/taobay_platform`）、`PLATFORM_DB_USERNAME`（默认 `platform_app`）、独立 `PLATFORM_DB_PASSWORD` 和与 auth 共享的 `LOGIN_SERVICE_TOKEN`；数据库和最小权限账号需先配置，Flyway `V1__create_platform_staff_accounts.sql` 创建档案、账号、审计表。可选 [compose.platform.yaml](../../../deploy/compose.platform.yaml) 及已有数据卷初始化步骤见[部署说明](../../../deploy/README.md#平台身份基础可选覆盖配置)。auth 通过 Feign 校验平台凭据并执行密码后滑块登录，RBAC 另行验证平台权限，见相应服务说明；完整公开员工管理仍待后续增量。
+
 ## 接口原文对照
 
 以下为两份文档的设计记录，不代表已经实现。按调用端和原表序号保留重复路径；地址仅合并排版空白，保留原文端口、拼写和重复斜杠。两表都未逐项声明 HTTP 方法。相关业务章节是场景对照，不替代接口契约。

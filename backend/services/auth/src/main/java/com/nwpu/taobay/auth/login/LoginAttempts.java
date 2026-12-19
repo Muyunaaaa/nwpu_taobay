@@ -41,6 +41,14 @@ public class LoginAttempts {
 
     public String beginMerchant(String username) { return beginKeys(merchantKeys(username)); }
 
+    public String beginPlatform(String username) { return beginKeys(platformKeys(username)); }
+    public void finishPlatform(String username, String lease, String result) { finishKeys(platformKeys(username), lease, result, 600); }
+    public void releasePlatform(String username, String lease) { redis.execute(RELEASE, List.of(platformKeys(username).get(1)), lease); }
+    private static List<String> platformKeys(String username) {
+        String base = "platform:login:{" + username + "}";
+        return List.of(base + ":failures", base + ":lease");
+    }
+
     private String beginKeys(List<String> keys) {
         String lease = UUID.randomUUID().toString();
         Long result = redis.execute(BEGIN, keys, lease);

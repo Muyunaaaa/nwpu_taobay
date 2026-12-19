@@ -40,7 +40,19 @@
 
 可选部署顺序：`compose.yaml` → `compose.registration.yaml` → `compose.multishop.yaml` → `compose.rbac.yaml`。新MySQL卷会按序执行 `02-create-leaf.sh`、`05-init-rbac-leaf.sh`；已有卷初始化或备份恢复前，需停止角色写入（停 RBAC）并停止 Leaf，以丢弃进程中已缓存的号段；同时保留角色数据与 Leaf 水位，恢复后按序手工执行初始化脚本。脚本将角色号段水位提升至现有角色最大 ID 加一与已有水位中的较大值，不降低水位、不重置账号密码；初始化完成后重启 Leaf，再启动 RBAC。数据库密码至少24位字母数字。切勿在共享环境中删除卷重建。
 
-真实MySQL测试覆盖租户隔离、方法/路径授权、越权授予拦截、审计失败回滚、即时撤销、分页、Leaf失败及ID字符串；auth/Leaf HTTP为隔离测试fixture。尚未完成平台身份与平台目录CRUD、公开员工管理联动及商品写入权限接线；本模块不声明交易主线已完成。
+真实MySQL测试覆盖租户隔离、方法/路径授权、越权授予拦截、审计失败回滚、即时撤销、分页、Leaf失败及ID字符串；auth/Leaf HTTP为隔离测试fixture。平台身份与独立内部权限校验见下文；尚未完成平台目录 HTTP CRUD、公开员工管理联动及商品写入权限接线；本模块不声明交易主线已完成。
+
+## 平台权限基础（内部校验与可信 Java 配置）
+
+依据需求 §3.5.9–12、设计 §3.5.10–13、平台接口表 §4.2.2 及 §7。平台菜单、资源、角色和员工关联使用独立 `platform_*` 表及 Flyway V2，不与商家权限表或 shopId=0 混用。通过 Feign 调用 auth 的 `/internal/platform-sessions/introspect` 实时取得 `{staffId,credentialVersion}`；返回商家 shopId、畸形字段、会员/商家令牌均不能成为平台身份。权限检查重新读取当前关联，撤销后不靠旧会话权限快照继续授权。
+
+本轮只公开服务间 `POST /internal/platform-permissions/check`，不是原表全部平台管理接口的完成。请求 `{token,permissionCode,httpMethod,serverPath}` 均为字符串，要求 `X-Login-Service-Token`；返回 `{allowed,identity}`。平台会话无效 401，密钥错误/遗漏 403，服务未配置足长密钥或依赖故障 503，字段类型错误 400；已认证但无对应资源时正常返回 `allowed:false`。权限码、方法及路径精确匹配，不支持通配符。调用方必须发送自己的匹配路由，不能让客户端决定服务端授权路径。
+
+`PlatformPermissionCatalog.createMenu/createResource/provisionRole` 为受信 Java 目录和首次角色配置边界，没有 HTTP bootstrap 或默认超管。调用方必须认证并授权平台操作员、向 platform 核实员工存在，从 Leaf 提供所有业务 ID。记录操作员 ID 本身不构成授权。菜单与资源字段/长度限制、独立表名和 HTTP/DTO/权限码均为补充实现契约；原文只给出业务场景与路径。目录、角色及员工授权写入使用同一平台锁与事务审计；审计失败回滚。
+
+`PlatformPermissions` 已有 Java 层的菜单/资源计算、单角色读取、角色保存/删除和员工角色替换能力。角色授予不得超出本人持有的菜单/资源，修改/删除也不得移除自己不拥有的权限；资源须关联所选菜单，已分配角色不得删除。角色操作资源为 `platform:role:read/create/update/delete` 对应 `GET/POST/PUT/DELETE /mall4cloud_rbac/role`；员工分配为 `platform:staff:assign` 对应 `PUT /internal/platform-staff/roles`，**该路径尚无 HTTP 入口**。员工替换前调用方须核实平台员工存在。公开 `/role`、菜单及菜单资源管理控制器当前仍按商家身份处理，平台同路径分流与完整 CRUD 尚待接线；不能以新增内部平台检查端点声称平台管理已完成。
+
+沿用 `rbac-db`、`AUTH_URL` 和登录服务密钥配置，auth 同时须可访问 platform；新增身份无默认权限，初始化必须经上述受信流程完成。真实 MySQL/Redis 与 platform/auth/RBAC 服务联调已验证平台登录、身份隔离、精确授权、即时撤销和审计失败回滚；公开平台业务 HTTP 接入仍待下一步。
 
 ## 接口原文对照
 
