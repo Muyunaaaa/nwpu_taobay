@@ -48,10 +48,11 @@ class ProductQuickEditController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void update(
             @RequestHeader(value = "Authorization", required = false) String auth,
-            @RequestBody String raw,
+            @RequestBody(required = false) String raw,
             @RequestParam MultiValueMap<String, String> query) {
         var actor = access.require(auth, "product:spu:update_data", "PUT", PATH);
         if (!query.isEmpty()) throw ProductQuickEdit.invalid("Query parameters are not supported");
+        if (raw == null) throw ProductQuickEdit.invalid("Product JSON required");
         var body = parse(raw);
         fields(body, Set.of("spuId", "name", "sortOrder", "skus"));
         String spuId = string(body, "spuId");

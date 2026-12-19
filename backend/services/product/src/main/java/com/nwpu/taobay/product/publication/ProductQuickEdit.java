@@ -55,8 +55,11 @@ public class ProductQuickEdit {
         var requestedStock = new HashMap<String, Integer>();
         if (input.skus() != null) {
             for (var change : input.skus()) {
+                if (!existing.containsKey(change.skuId()))
+                    throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+            }
+            for (var change : input.skus()) {
                 var current = existing.get(change.skuId());
-                if (current == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
                 if (change.stock() != null) {
                     if (change.stock() < current.stock())
                         throw new ResponseStatusException(
