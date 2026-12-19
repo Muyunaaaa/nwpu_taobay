@@ -29,10 +29,13 @@
 |---|---|
 | `POST /internal/platform-accounts/verify` | 字符串 `{username,password}`；有效为 `{"status":"VALID","identity":{"staffId":"...","credentialVersion":"..."}}`，错误、不存在或禁用均为 `{"status":"INVALID","identity":null}` |
 | `POST /internal/platform-accounts/inspect` | 正整数字符串 `{staffId,credentialVersion}`；存在、启用且版本匹配为 `{"active":true,"identity":{"staffId":"...","credentialVersion":"..."}}`，否则 `{"active":false,"identity":null}` |
+| `POST /internal/platform-staff/exists` | 正整数字符串 `{staffId}`；档案存在返回布尔值 `{"exists":true}`，禁用员工仍视为存在，否则返回 `{"exists":false}` |
 
-两接口均要求 `X-Login-Service-Token` 匹配至少 32 字符的 `LOGIN_SERVICE_TOKEN`；缺失、配置不足或不匹配返回 403，字段格式错误 400，数据库故障 503。成功响应禁止缓存，不回显凭据。身份没有 `shopId`，不能用商家或消费者身份伪装；这些路径位于网关公开前缀之外，服务本身验证密钥，服务间还应使用私网/TLS。其余公开管理路径默认拒绝。
+三接口均要求 `X-Login-Service-Token` 匹配至少 32 字符的 `LOGIN_SERVICE_TOKEN`；缺失、配置不足或不匹配返回 403，字段格式错误 400，数据库故障 503。成功响应禁止缓存，不回显凭据。身份没有 `shopId`，不能用商家或消费者身份伪装；这些路径位于网关公开前缀之外，服务本身验证密钥，服务间还应使用私网/TLS。其余公开管理路径默认拒绝。
 
 默认不连接数据库。启用 `SPRING_PROFILES_ACTIVE=platform-db`，设置 `PLATFORM_DB_URL`（默认 `jdbc:mysql://localhost:3307/taobay_platform`）、`PLATFORM_DB_USERNAME`（默认 `platform_app`）、独立 `PLATFORM_DB_PASSWORD` 和与 auth 共享的 `LOGIN_SERVICE_TOKEN`；数据库和最小权限账号需先配置，Flyway `V1__create_platform_staff_accounts.sql` 创建档案、账号、审计表。可选 [compose.platform.yaml](../../../deploy/compose.platform.yaml) 及已有数据卷初始化步骤见[部署说明](../../../deploy/README.md#平台身份基础可选覆盖配置)。auth 通过 Feign 校验平台凭据并执行密码后滑块登录，RBAC 另行验证平台权限，见相应服务说明；完整公开员工管理仍待后续增量。
+
+删除清理属于补充实现契约，不是 PDF 新增接口。Flyway `V2__queue_deleted_staff_role_cleanup.sql` 创建 `platform_staff_cleanup_outbox`。`deleteStaff` 在删除档案/账号及写审计的同一事务内，将被删员工 ID 和真实操作员 ID 写入待投递表。独立 worker 默认每 10 秒向 RBAC 投递最多 50 条，仅收到严格 JSON 布尔值 `cleaned:true` 才移除记录。依赖故障、畸形或丢失响应、进程重启均保留可重试任务。跨库采用最终一致：投递成功前可能残留角色关联，但已删除账号不能通过实时身份校验。配置 `RBAC_URL`（默认 `http://localhost:9102`）、`platform.staff-cleanup-delay-ms`（默认 `10000`）和 `platform.staff-cleanup-scheduling-enabled`（默认 `true`）；关闭调度将停止待办清理投递。公开员工 CRUD 仍未完成。
 
 ## 接口原文对照
 

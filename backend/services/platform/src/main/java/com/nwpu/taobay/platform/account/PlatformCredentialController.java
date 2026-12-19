@@ -74,6 +74,23 @@ public class PlatformCredentialController {
         }
     }
 
+    @PostMapping("/internal/platform-staff/exists")
+    public ResponseEntity<Existence> exists(
+            @RequestHeader(value = "X-Login-Service-Token", defaultValue = "") String supplied,
+            @RequestBody JsonNode body) {
+        authorize(supplied);
+        long staffId = positiveId(body, "staffId");
+        try {
+            return ResponseEntity.ok()
+                    .cacheControl(CacheControl.noStore())
+                    .body(new Existence(accounts.staffExists(staffId)));
+        } catch (DataAccessException failure) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    public record Existence(boolean exists) {}
+
     private void authorize(String supplied) {
         if (token.length() < 32
                 || !MessageDigest.isEqual(

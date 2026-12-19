@@ -24,6 +24,7 @@ import java.util.Map;
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
             "login.service-token=platform-credential-test-secret-at-least-32",
+            "platform.staff-cleanup-scheduling-enabled=false",
             "spring.datasource.url=jdbc:tc:mysql:8.4:///platform_test?useAffectedRows=true",
             "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
             "spring.datasource.username=test",
@@ -41,6 +42,7 @@ class PlatformAccountsTests {
     void cleanup() {
         jdbc.update("DELETE FROM platform_staff");
         jdbc.update("DELETE FROM platform_staff_audit");
+        jdbc.update("DELETE FROM platform_staff_cleanup_outbox");
     }
 
     private void staff(long id, String number) {

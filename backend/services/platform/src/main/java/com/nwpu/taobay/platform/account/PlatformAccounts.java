@@ -118,7 +118,23 @@ SELECT staff_id, ?, ?, ? FROM platform_staff WHERE staff_id = ?
     public void deleteStaff(long actorId, long staffId) {
         requireIds(actorId, staffId);
         requireChanged(jdbc.update("DELETE FROM platform_staff WHERE staff_id = ?", staffId));
-        audit(actorId, staffId, "DELETE_STAFF", "Staff profile and account deleted");
+        jdbc.update(
+                "INSERT INTO platform_staff_cleanup_outbox(staff_id, operator_id) VALUES (?, ?)",
+                staffId,
+                actorId);
+        audit(
+                actorId,
+                staffId,
+                "DELETE_STAFF",
+                "Staff profile and account deleted; role cleanup queued");
+    }
+
+    public boolean staffExists(long staffId) {
+        return jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM platform_staff WHERE staff_id = ?",
+                        Integer.class,
+                        staffId)
+                == 1;
     }
 
     public Optional<Identity> verifyPassword(String username, String password) {

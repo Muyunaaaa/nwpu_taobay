@@ -104,6 +104,7 @@ public class PlatformPermissionCatalog {
         var menus = PlatformPermissions.ids(role.menuIds());
         var resources = PlatformPermissions.ids(role.resourceIds());
         lock.acquire();
+        permissions.ensureStaffAssignable(staffId);
         for (String id : resources) {
             String menu =
                     db.queryForObject(
@@ -127,6 +128,11 @@ public class PlatformPermissionCatalog {
                 operator,
                 "ROLE_PROVISION",
                 role.roleId(),
-                Map.of("staffId", staffId, "role", role));
+                Map.of(
+                        "staffId",
+                        staffId,
+                        "role",
+                        new PlatformPermissions.Role(
+                                role.roleId(), role.name(), role.remark(), menus, resources)));
     }
 }
