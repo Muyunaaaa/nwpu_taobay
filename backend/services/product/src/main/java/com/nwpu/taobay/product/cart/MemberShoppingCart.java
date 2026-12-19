@@ -73,6 +73,7 @@ public class MemberShoppingCart {
 
     public record Expired(List<Item> items) {}
 
+    private static final int BATCH_SIZE = 500;
     private final JdbcTemplate db;
     private final ObjectMapper json;
     private final CatalogLock catalogs;
@@ -190,8 +191,24 @@ public class MemberShoppingCart {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Count count(String member) {
-        var items = items(member);
-        return new Count(sum(items, 0), sum(items, 1));
+        memberLock(member);
+        catalogLocks(member);
+        var rows =
+                db.queryForList(
+                        "SELECT c.quantity,p.spu_id,p.published,s.sku_id,s.spu_id AS"
+                            + " sku_spu_id,s.price,s.price_fen,s.available_stock FROM"
+                            + " product_member_cart_item c LEFT JOIN product_spu p ON"
+                            + " p.spu_id=c.spu_id LEFT JOIN product_sku s ON s.sku_id=c.sku_id"
+                            + " WHERE c.member_id=?",
+                        member);
+        BigInteger total = BigInteger.ZERO, valid = BigInteger.ZERO;
+        for (var row : rows) {
+            int quantity = ((Number) row.get("quantity")).intValue();
+            total = total.add(BigInteger.valueOf(quantity));
+            if (invalid(row.get("spu_id") == null ? null : row, quantity) == null)
+                valid = valid.add(BigInteger.valueOf(quantity));
+        }
+        return new Count(total.toString(), valid.toString());
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -207,26 +224,47 @@ public class MemberShoppingCart {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Quote select(String member, List<String> ids, boolean all, boolean selected) {
         memberLock(member);
-        var targets = targets(member, ids, all);
-        for (var row : targets)
+        if (all) {
             db.update(
                     "UPDATE product_member_cart_item SET selected=?,updated_at=CURRENT_TIMESTAMP(6)"
-                            + " WHERE member_id=? AND cart_item_id=?",
+                        + " WHERE member_id=?",
                     selected,
-                    member,
-                    row.get("cart_item_id"));
+                    member);
+        } else {
+            var targets = targets(member, ids);
+            for (int offset = 0; offset < targets.size(); offset += BATCH_SIZE) {
+                var batch = targets.subList(offset, Math.min(offset + BATCH_SIZE, targets.size()));
+                var args = new ArrayList<Object>();
+                args.add(selected);
+                args.add(member);
+                args.addAll(batch);
+                db.update(
+                        "UPDATE product_member_cart_item SET"
+                            + " selected=?,updated_at=CURRENT_TIMESTAMP(6) WHERE member_id=? AND"
+                            + " cart_item_id IN ("
+                                + placeholders(batch.size())
+                                + ")",
+                        args.toArray());
+            }
+        }
         return quote(itemsLocked(member));
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void delete(String member, List<String> ids) {
         memberLock(member);
-        var targets = targets(member, ids, false);
-        for (var row : targets)
+        var targets = targets(member, ids);
+        for (int offset = 0; offset < targets.size(); offset += BATCH_SIZE) {
+            var batch = targets.subList(offset, Math.min(offset + BATCH_SIZE, targets.size()));
+            var args = new ArrayList<Object>();
+            args.add(member);
+            args.addAll(batch);
             db.update(
-                    "DELETE FROM product_member_cart_item WHERE member_id=? AND cart_item_id=?",
-                    member,
-                    row.get("cart_item_id"));
+                    "DELETE FROM product_member_cart_item WHERE member_id=? AND cart_item_id IN ("
+                            + placeholders(batch.size())
+                            + ")",
+                    args.toArray());
+        }
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -235,17 +273,35 @@ public class MemberShoppingCart {
         db.update("DELETE FROM product_member_cart_item WHERE member_id=?", member);
     }
 
-    private List<Map<String, Object>> targets(String member, List<String> ids, boolean all) {
-        if (all) return rows(member);
+    private List<String> targets(String member, List<String> ids) {
         if (ids == null || ids.isEmpty()) throw bad("Nonempty cart item IDs required");
-        var seen = new HashSet<String>();
-        var result = new ArrayList<Map<String, Object>>();
-        for (String value : ids) {
+        var targets = new ArrayList<String>(ids);
+        var unique = new HashSet<String>();
+        for (String value : targets) {
             id(value);
-            if (!seen.add(value)) throw bad("Duplicate cart item ID");
-            result.add(owned(member, value));
+            if (!unique.add(value)) throw bad("Duplicate cart item ID");
         }
-        return result;
+        // Validate every batch before mutating any row. The member lock keeps this set stable.
+        for (int offset = 0; offset < targets.size(); offset += BATCH_SIZE) {
+            var batch = targets.subList(offset, Math.min(offset + BATCH_SIZE, targets.size()));
+            var args = new ArrayList<Object>();
+            args.add(member);
+            args.addAll(batch);
+            var owned =
+                    db.queryForList(
+                            "SELECT cart_item_id FROM product_member_cart_item WHERE member_id=?"
+                                + " AND cart_item_id IN ("
+                                    + placeholders(batch.size())
+                                    + ")",
+                            args.toArray());
+            if (owned.size() != batch.size())
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Cart item not found");
+        }
+        return targets;
+    }
+
+    private static String placeholders(int size) {
+        return String.join(",", Collections.nCopies(size, "?"));
     }
 
     private List<Item> items(String member) {
@@ -253,33 +309,47 @@ public class MemberShoppingCart {
         return itemsLocked(member);
     }
 
-    private List<Item> itemsLocked(String member) {
+    private void catalogLocks(String member) {
         catalogs.acquire("0");
-        var result = new ArrayList<Item>();
-        var rows = rows(member);
-        var shops = new TreeSet<Long>();
+        // One discovery query, then deterministic shop locks. Refresh live values after all locks.
+        var shops =
+                db.queryForList(
+                        "SELECT DISTINCT p.shop_id FROM product_member_cart_item c JOIN product_spu"
+                            + " p ON p.spu_id=c.spu_id WHERE c.member_id=? AND p.shop_id IS NOT"
+                            + " NULL ORDER BY p.shop_id",
+                        member);
+        for (var shop : shops) catalogs.acquire(shop.get("shop_id").toString());
+    }
+
+    private List<Item> itemsLocked(String member) {
+        catalogLocks(member);
+        var rows =
+                db.queryForList(
+                        "SELECT c.*,p.spu_id AS current_spu_id,p.shop_id AS"
+                            + " current_shop_id,p.name,p.main_image,p.published,s.sku_id AS"
+                            + " current_sku_id,s.spu_id AS"
+                            + " sku_spu_id,s.specs,s.price,s.price_fen,s.available_stock FROM"
+                            + " product_member_cart_item c LEFT JOIN product_spu p ON"
+                            + " p.spu_id=c.spu_id LEFT JOIN product_sku s ON s.sku_id=c.sku_id"
+                            + " WHERE c.member_id=? ORDER BY c.cart_item_id",
+                        member);
+        var result = new ArrayList<Item>(rows.size());
         for (var row : rows) {
-            var products =
-                    db.queryForList(
-                            "SELECT shop_id FROM product_spu WHERE spu_id=?", row.get("spu_id"));
-            if (!products.isEmpty() && products.get(0).get("shop_id") != null)
-                shops.add(((Number) products.get(0).get("shop_id")).longValue());
+            Map<String, Object> current = null;
+            if (row.get("current_spu_id") != null) {
+                current = new HashMap<>(row);
+                current.put("spu_id", row.get("current_spu_id"));
+                current.put("shop_id", row.get("current_shop_id"));
+                current.put("sku_id", row.get("current_sku_id"));
+            }
+            result.add(item(row, current));
         }
-        for (long shop : shops) catalogs.acquire(Long.toString(shop));
-        for (var row : rows) result.add(item(row));
         return result;
     }
 
-    private List<Map<String, Object>> rows(String member) {
-        return db.queryForList(
-                "SELECT * FROM product_member_cart_item WHERE member_id=? ORDER BY cart_item_id",
-                member);
-    }
-
-    private Item item(Map<String, Object> row) {
+    private Item item(Map<String, Object> row, Map<String, Object> current) {
         String spu = row.get("spu_id").toString(), sku = row.get("sku_id").toString();
         int quantity = ((Number) row.get("quantity")).intValue();
-        var current = findProduct(spu, sku);
         String reason = invalid(current, quantity);
         boolean valid = reason == null;
         boolean currentSku =

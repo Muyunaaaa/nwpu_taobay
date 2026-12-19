@@ -427,7 +427,7 @@ class MemberShoppingCartTests {
                                                 catalogs.acquire("77");
                                                 db.update(
                                                         "UPDATE product_spu SET published=FALSE"
-                                                            + " WHERE spu_id=31");
+                                                                + " WHERE spu_id=31");
                                                 locked.countDown();
                                                 try {
                                                     if (!release.await(10, TimeUnit.SECONDS))
@@ -462,6 +462,141 @@ class MemberShoppingCartTests {
             release.countDown();
             pool.shutdownNow();
         }
+    }
+
+    private List<String> largeCart(int size) {
+        var skus = new ArrayList<Object[]>();
+        var items = new ArrayList<Object[]>();
+        for (int index = 0; index < size; index++) {
+            long sku = 80000L + index;
+            skus.add(new Object[] {sku});
+            items.add(new Object[] {sku});
+        }
+        db.batchUpdate(
+                "INSERT INTO product_sku(sku_id,spu_id,specs,price,price_fen,available_stock)"
+                        + " VALUES(?,31,'{}',1,100,20)",
+                skus);
+        db.batchUpdate(
+                "INSERT INTO"
+                    + " product_member_cart_item(member_id,spu_id,sku_id,shop_id,name_snapshot,main_image_snapshot,specs_snapshot,quantity,delivery_method)"
+                    + " VALUES(1001,31,?,77,'Snapshot','/snapshot','{}',2,'EXPRESS')",
+                items);
+        return db.queryForList(
+                "SELECT cart_item_id FROM product_member_cart_item WHERE member_id=1001 ORDER BY"
+                        + " cart_item_id",
+                String.class);
+    }
+
+    private List<org.mockito.invocation.Invocation> reads() {
+        return mockingDetails(db).getInvocations().stream()
+                .filter(
+                        call ->
+                                call.getMethod().getName().equals("queryForList")
+                                        && call.getArguments().length > 0
+                                        && call.getArguments()[0] instanceof String)
+                .toList();
+    }
+
+    private List<org.mockito.invocation.Invocation> itemMutations() {
+        return mockingDetails(db).getInvocations().stream()
+                .filter(
+                        call ->
+                                call.getMethod().getName().equals("update")
+                                        && call.getMethod().isVarArgs()
+                                        && call.getArguments().length > 0
+                                        && call.getArguments()[0] instanceof String
+                                        && (call.getArgument(0, String.class)
+                                                        .startsWith(
+                                                                "UPDATE product_member_cart_item")
+                                                || call.getArgument(0, String.class)
+                                                        .startsWith(
+                                                                "DELETE FROM"
+                                                                    + " product_member_cart_item")))
+                .toList();
+    }
+
+    @Test
+    void thousandItemReadsUseBoundedQueriesAndCountsSkipSpecificationDeserialization() {
+        var ids = largeCart(1001);
+        db.update("DELETE FROM product_sku WHERE sku_id=80000");
+        db.update("UPDATE product_sku SET spu_id=41 WHERE sku_id=80001");
+        db.update("UPDATE product_sku SET available_stock=0 WHERE sku_id=80002");
+        db.update("UPDATE product_sku SET price=0,price_fen=NULL WHERE sku_id=80003");
+        db.update("UPDATE product_member_cart_item SET spu_id=999999 WHERE sku_id=80004");
+        clearInvocations(db);
+        var info = cart.info("1001");
+        assertThat(reads()).hasSizeLessThanOrEqualTo(2);
+        assertThat(info.count()).isEqualTo("2002");
+        assertThat(info.validCount()).isEqualTo("1992");
+        var rows = info.shops().stream().flatMap(shop -> shop.items().stream()).toList();
+        assertThat(rows).hasSize(1001);
+        assertThat(rows.stream().filter(item -> !item.valid()).map(Item::invalidReason))
+                .containsExactly(
+                        "SKU_MISSING",
+                        "SKU_MISMATCH",
+                        "INSUFFICIENT_STOCK",
+                        "PRICE_UNAVAILABLE",
+                        "PRODUCT_MISSING");
+        assertThat(rows.get(0).name()).isEqualTo("Snapshot");
+        assertThat(rows.get(1).unitPriceFen()).isNull();
+        // Invalid JSON value shapes remain display errors, but badge counts need no JSON decoding.
+        db.update(
+                "UPDATE product_member_cart_item SET specs_snapshot='{\"bad\":[]}' WHERE"
+                        + " cart_item_id=?",
+                ids.get(0));
+        clearInvocations(db);
+        assertThat(cart.count("1001")).isEqualTo(new Count("2002", "1992"));
+        assertThat(reads()).hasSizeLessThanOrEqualTo(2);
+        assertThat(reads())
+                .allSatisfy(
+                        call ->
+                                assertThat(call.getArgument(0, String.class))
+                                        .doesNotContain("specs", "name_snapshot", "main_image"));
+    }
+
+    @Test
+    void thousandItemBatchSelectionAndDeletionValidateAllOwnershipBeforeBoundedMutations() {
+        var ids = largeCart(1001);
+        var other = cart.change("1002", "other", add("41", "42", 1, Delivery.EXPRESS));
+        var foreignLast = new ArrayList<>(ids);
+        foreignLast.add(other.cartItemId());
+        clearInvocations(db);
+        status(404, () -> cart.select("1001", foreignLast, false, false));
+        assertThat(reads()).hasSizeLessThanOrEqualTo(3);
+        assertThat(itemMutations()).isEmpty();
+        assertThat(cart.info("1001").selectedCount()).isEqualTo("2002");
+        clearInvocations(db);
+        status(404, () -> cart.delete("1001", foreignLast));
+        assertThat(reads()).hasSizeLessThanOrEqualTo(3);
+        assertThat(itemMutations()).isEmpty();
+        var duplicateLast = new ArrayList<>(ids);
+        duplicateLast.add(ids.get(0));
+        clearInvocations(db);
+        status(400, () -> cart.delete("1001", duplicateLast));
+        assertThat(reads()).isEmpty();
+        assertThat(itemMutations()).isEmpty();
+        clearInvocations(db);
+        var quote = cart.select("1001", ids, false, false);
+        assertThat(quote.selectedCount()).isEqualTo("0");
+        assertThat(reads()).hasSizeLessThanOrEqualTo(5);
+        assertThat(itemMutations()).hasSizeLessThanOrEqualTo(3);
+        assertThat(reads())
+                .allSatisfy(
+                        call -> assertThat(call.getArguments().length).isLessThanOrEqualTo(502));
+        assertThat(itemMutations())
+                .allSatisfy(
+                        call -> assertThat(call.getArguments().length).isLessThanOrEqualTo(503));
+        // A quote failure after the final update batch must roll back every earlier batch.
+        db.update("UPDATE product_sku SET available_stock=0 WHERE sku_id=81000");
+        status(409, () -> cart.select("1001", ids, false, true));
+        assertThat(cart.info("1001").selectedCount()).isEqualTo("0");
+        db.update("UPDATE product_sku SET available_stock=20 WHERE sku_id=81000");
+        clearInvocations(db);
+        cart.delete("1001", ids);
+        assertThat(reads()).hasSizeLessThanOrEqualTo(3);
+        assertThat(itemMutations()).hasSizeLessThanOrEqualTo(3);
+        assertThat(cart.count("1001").count()).isEqualTo("0");
+        assertThat(cart.count("1002").count()).isEqualTo("1");
     }
 
     @Test

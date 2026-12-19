@@ -66,4 +66,4 @@ Podman 增加 `--engine podman`；自定义端口用 `--auth-url`、`--gateway-u
 
 ## 会员购物车验证
 
-准备 Docker 兼容运行时后，执行 `sh backend/mvnw -f backend/pom.xml -pl services/product -am test`（Windows 使用 `backend\mvnw.cmd`）。`ProductMemberAccessTests`、`ProductMemberAuthorizationContractTests` 使用隔离 fixture 检查既有本人资料接口契约、会员身份域/账号状态边界与依赖错误处理。`ProductCartMigrationTests` 检查 V12 持久化及商品删除后保留快照的迁移边界。`MemberShoppingCartTests` 覆盖购物车领域行为，包括持久化合并、数量/选中修改、归属安全的批量操作、ADD 重放、SKU 删除后的失效快照、旧元价格精确转换及选中原价汇总。使用隔离数据库和依赖，不替代完整订单/支付验收；执行结果记录在 PR/CI。
+准备 Docker 兼容运行时后，执行 `sh backend/mvnw -f backend/pom.xml -pl services/product -am test`（Windows 使用 `backend\mvnw.cmd`）。`ProductMemberAccessTests`、`ProductMemberAuthorizationContractTests` 使用隔离 fixture 检查既有本人资料接口契约、会员身份域/账号状态边界与依赖错误处理。`ProductCartMigrationTests` 检查 V12 持久化及商品删除后保留快照的迁移边界。`MemberShoppingCartTests` 覆盖购物车领域行为，包括持久化合并、数量/选中修改、归属安全的批量操作、ADD 重放、SKU 删除后的失效快照、旧元价格精确转换及选中原价汇总。`MemberShoppingCartAvailabilityTests` 检查数据库及事务基础设施故障统一返回 503，且不泄露连接细节。使用隔离数据库和依赖，不替代完整订单/支付验收；执行结果记录在 PR/CI。
