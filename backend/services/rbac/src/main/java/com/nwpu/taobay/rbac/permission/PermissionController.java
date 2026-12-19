@@ -2,7 +2,6 @@ package com.nwpu.taobay.rbac.permission;
 
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
 import static org.springframework.http.HttpStatus.FORBIDDEN;
-import static org.springframework.http.HttpStatus.NOT_FOUND;
 import static org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -67,10 +66,7 @@ class PermissionController {
     Object role(
             @RequestHeader(value = "Authorization", required = false) String auth,
             @RequestParam String roleId) {
-        return permissions.roles(actor(auth)).stream()
-                .filter(r -> r.roleId().equals(roleId))
-                .findFirst()
-                .orElseThrow(() -> new ResponseStatusException(NOT_FOUND));
+        return permissions.role(actor(auth), roleId);
     }
 
     @PostMapping("/mall4cloud_rbac/role")
@@ -141,14 +137,7 @@ class PermissionController {
             @RequestHeader(value = "Authorization", required = false) String auth,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size) {
-        if (page < 1 || size < 1 || size > 100) throw new ResponseStatusException(BAD_REQUEST);
-        var all = permissions.roles(actor(auth));
-        long offset = (long) (page - 1) * size;
-        var items =
-                offset >= all.size()
-                        ? List.of()
-                        : all.subList((int) offset, Math.min(all.size(), (int) offset + size));
-        return Map.of("records", items, "total", all.size(), "page", page, "size", size);
+        return permissions.rolePage(actor(auth), page, size);
     }
 
     private static String text(JsonNode input, String name) {

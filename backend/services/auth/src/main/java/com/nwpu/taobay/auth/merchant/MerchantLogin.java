@@ -14,6 +14,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.server.resource.introspection.BadOpaqueTokenException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionException;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
@@ -28,9 +31,11 @@ public class MerchantLogin {
     private final ObjectMapper json;
     private final JdbcTemplate jdbc;
     private final Clock clock;
+    private final TransactionTemplate auditTransaction;
 
     public MerchantLogin(MerchantAccounts accounts, MerchantSessions sessions, LoginAttempts attempts,
-            OpaqueSessions tickets, SliderCaptcha slider, ObjectMapper json, JdbcTemplate jdbc, Clock clock) {
+            OpaqueSessions tickets, SliderCaptcha slider, ObjectMapper json, JdbcTemplate jdbc, Clock clock,
+            PlatformTransactionManager transactions) {
         this.accounts = accounts;
         this.sessions = sessions;
         this.attempts = attempts;
@@ -39,6 +44,7 @@ public class MerchantLogin {
         this.json = json;
         this.jdbc = jdbc;
         this.clock = clock;
+        this.auditTransaction = new TransactionTemplate(transactions);
     }
 
     public Challenge begin(String username, String password, String ip, String userAgent) {
@@ -78,15 +84,21 @@ public class MerchantLogin {
             var pending = consume(CAPTCHA_REALM, verificationTicket);
             if (!slider.verify(pending.captchaId(), track)) throw unauthorized();
             if (!accounts.active(pending.identity())) throw unauthorized();
-            jdbc.update("""
+            remaining(pending);
+            // Commit the audit before issuing a Redis session, but roll back if the deadline passes during the write.
+            auditTransaction.executeWithoutResult(status -> {
+                jdbc.update("""
                     INSERT INTO merchant_login_audit (id, staff_id, shop_id, credential_version, login_time, client_ip, device)
                     VALUES (?, ?, ?, ?, ?, ?, ?)
                     """, UUID.randomUUID().toString(), Long.parseLong(pending.identity().staffId()),
                     Long.parseLong(pending.identity().shopId()), Long.parseLong(pending.identity().credentialVersion()),
                     Timestamp.from(clock.instant()), pending.ip(), pending.device());
-            remaining(pending);
+                remaining(pending);
+            });
             return sessions.create(pending.identity());
-        } catch (DataAccessException | JsonProcessingException | IllegalStateException failure) { throw unavailable(); }
+        } catch (DataAccessException | JsonProcessingException | IllegalStateException | TransactionException failure) {
+            throw unavailable();
+        }
     }
 
     private Pending consume(String realm, String token) throws JsonProcessingException {
