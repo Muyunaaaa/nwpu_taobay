@@ -4,11 +4,11 @@
 
 职责：商品详情、SPU/SKU、属性、品牌、分类、库存锁定、购物车及金额计算。结算进入确认订单后由 order 负责；商品评价接口待补充。
 
-设计接口前缀：`/mall4cloud_product`。接口表中的代表路径或路径族：a/shop_cart、admin/spu、admin/attr、admin/category。商家分类/销售属性及平台属性/品牌/分类后端已实现，见下文；SPU 录入、管理列表与购物车仍待实现。
+设计接口前缀：`/mall4cloud_product`。接口表中的代表路径或路径族：a/shop_cart、admin/spu、admin/attr、admin/category。商家分类/销售属性及平台属性/品牌/分类后端已实现；商家商品录入/管理回读/编辑见下文；管理列表与购物车仍待实现。
 
 - IDEA 入口：`com.nwpu.taobay.product.ProductApplication`。
 - 默认端口：9114；可通过 `SERVER_PORT` 修改。
-- 已实现：健康检查、商品详情查询、商家分类及销售属性管理、平台商品目录管理。
+- 已实现：健康检查、商品详情查询、商家分类及销售属性管理、平台商品目录管理及商家商品录入/编辑。
 - 从 backend 目录单独构建：`.\mvnw.cmd -pl services/product -am package`。
 - [服务边界与待设计接口](../../../docs/service-map.md)。
 
@@ -21,7 +21,7 @@
 
 ### 使用 MySQL
 
-`product-db` 运行配置启用独立的 `taobay_product` 数据库。Flyway 在启动时创建商品款式和规格表。接口读取已上架商品及其规格，以 SKU 为单位返回当前价格和可用库存。新库为空，商品录入、评价、收藏和促销暂待实现。
+`product-db` 运行配置启用独立的 `taobay_product` 数据库。Flyway 在启动时创建商品款式和规格表。接口读取已上架商品及其规格，以 SKU 为单位返回当前价格和可用库存。新库为空；商家商品录入见下文，评价、收藏和促销暂待实现。
 
 在 `deploy/.env` 增加 `PRODUCT_DB_PASSWORD`，使用独立的至少 24 位字母和数字。沿用现有 MySQL 的账号和数据卷。从仓库根目录运行：
 
@@ -96,7 +96,7 @@ java -jar backend/services/product/target/product-service-0.0.1-SNAPSHOT.jar --s
 
 属性返回 `attrId`、`shopId`、`attrType:0`、`name`、`description`、有序 `values`、`createdAt`、`updatedAt`。名称必填最多 20 个 Unicode 字符，描述可省略为空串、最多 30 个字符，至少一个非空属性值，每个值最多 20 个字符。重复值先移除旧位置再追加，与商家需求一致；本店属性名称区分大小写且唯一，重复名称返回 409（此唯一作用域为补充契约）。请求拒绝未知字段、重复或未知查询参数，不能通过 `shopId`、`attrType`、分类绑定等字段提升权限；格式错误 400、跨店铺/不存在 404、数据库故障 503。
 
-平台属性与分类查询现见下方独立平台目录说明。当前销售属性也未接入商品/SKU 引用；后续引入引用时必须补齐修改/删除兼容规则。
+平台属性与分类查询现见下方独立平台目录说明。商品引用的销售属性禁止删除，既有商品保留属性快照，见下方录入说明。
 
 ### 部署与迁移
 
@@ -115,12 +115,13 @@ docker compose @catalogArgs stop product leaf
 docker compose @catalogArgs up -d --wait mysql
 docker compose @catalogArgs exec -T mysql bash /docker-entrypoint-initdb.d/06-init-product-catalog-leaf.sh
 docker compose @catalogArgs exec -T mysql bash /docker-entrypoint-initdb.d/08-init-platform-product-leaf.sh
+docker compose @catalogArgs exec -T mysql bash /docker-entrypoint-initdb.d/09-init-product-publication-leaf.sh
 docker compose @catalogArgs up -d --build leaf product
 ```
 
-首次发号或写入之前必须完成上述初始化；脚本不会创建默认商家、角色或目录数据。商家登录/授权及 RBAC 基础部署参见相应服务 README。本地 Podman、Java 17 与独立 MySQL 8.4/Redis 下，全后端 `verify` 151 项测试通过（商品模块 45 项），无失败或跳过；其中 HTTP 协议测试调用实际 Feign 客户端，上游使用隔离 fixture。Leaf 初始化脚本已验证初始水位、恢复提高及重复运行不降低水位，六份 Compose 覆盖合并通过。真实商品→RBAC→auth→multishop 与 Leaf 联调已通过，覆盖 CRUD、跨店和会员隔离、独立查询权限、即时撤权及真实 SQL 审计失败回滚。
+首次发号或写入之前必须完成上述初始化；脚本不会创建默认商家、角色或目录数据。商家登录/授权及 RBAC 基础部署参见相应服务 README。使用 JDK 17 或 21 及可用的 Docker 兼容运行时，从仓库根目录执行 `sh backend/mvnw -f backend/pom.xml -pl services/product -am test` 验证商品模块；提交前执行全后端 `verify`。数据库及依赖测试使用隔离环境，具体执行范围见[测试说明](../../../tests/README.md)，运行结果记录在对应 PR/CI。
 
-商品发布与编辑、商品管理列表、价格从元转分及新商品库存规则仍待实现。用户已确认的补充业务约定（并非 PDF 明文规定）：新商品保存成功后直接上架；违规下架后的重新上架仍需申请，不以新商品规则绕过该流程。管理列表按原文属于 search 的 `/mall4cloud_search/m/search/page`，不新增 `/spu/page`。最低销售价原文命名冲突、违规下架/审核状态、重上架规则及 SKU 引用规则须在下一增量明确并保留原文来源。
+商家商品录入、管理详情与编辑见下文；商品管理列表、聚合最低价格、违规下架审核及重新上架申请仍待实现。新商品保存直接上架是用户确认的补充规则，不是 PDF 明文。
 
 ## 平台商品目录（product-db）
 
@@ -140,11 +141,13 @@ docker compose @catalogArgs up -d --build leaf product
 
 ### 平台属性
 
-`/admin/attr` 的 GET/POST/PUT/DELETE 与 `/page` 采用平台域后访问独立平台属性表。创建字段为 `{name,description,attrType,searchType,values,categoryIds}`，更新增加字符串 `attrId`；创建返回 `{attrId}`，更新/删除成功为空正文。查询返回这些字段以及 `attrId`、`shopId:"0"`、`createdAt`、`updatedAt`；分页及名称包含查询与商家表一致。
+`/admin/attr` 的 GET/POST/PUT/DELETE 与 `/page` 采用平台域后访问独立平台属性表。创建字段为 `{name,description,attrType,searchType,values,categoryIds,required}`，更新增加字符串 `attrId`；创建返回 `{attrId}`，更新/删除成功为空正文。查询返回这些字段以及 `attrId`、`shopId:"0"`、`createdAt`、`updatedAt`；分页及名称包含查询与商家表一致。
 
 名称必填最多 20 个 Unicode 码点，描述可选最多 30，`attrType` 缺省 1（基本）、0 为销售；`searchType` 缺省 0，允许 0/1，销售类型不能设置为 1。基本属性至少关联一个真实平台分类；仅基本属性且需要搜索时，强制至少一个属性值。每个已提交值必需非空且最多 20 个码点；重复值返回 400，保留旧记录，区别于商家销售属性的去重追加。分类 ID 去重，不能关联店铺分类；这些默认值、后端重复值处理及字段约定是补充契约。
 
-`GET /admin/attr/get_attrs_by_category_id?categoryId=...&attrType=1` 返回指定平台分类绑定的属性，`attrType` 可为 0/1、缺省 1，商家和平台分别验证 `product:attr:category-list`。平台 `GET /admin/attr/get_shop_attrs?shopId=...` 要求显式正整数店铺 ID 及平台 `product:attr:list` 权限，只读店铺销售属性；商家仍只能读取自身且拒绝 `shopId`。平台属性尚未与 SPU/SKU 引用绑定，后续商品录入需补修改/删除兼容规则。
+`GET /admin/attr/get_attrs_by_category_id?categoryId=...&attrType=1` 返回指定平台分类绑定的属性，`attrType` 可为 0/1、缺省 1，商家和平台分别验证 `product:attr:category-list`。平台 `GET /admin/attr/get_shop_attrs?shopId=...` 要求显式正整数店铺 ID 及平台 `product:attr:list` 权限，只读店铺销售属性；商家仍只能读取自身且拒绝 `shopId`。商品引用的属性禁止删除，属性编辑不改写商品快照，商品编辑时重新校验。
+
+补充布尔字段 `required` 默认 false，出现在平台属性及按分类查询结果中，仅基本属性可为 true；完整 PUT 省略时重置 false，与 `searchType` 独立。
 
 ### 品牌
 
@@ -161,13 +164,51 @@ docker compose @catalogArgs up -d --build leaf product
 
 仅品牌状态接口要求 `Idempotency-Key`，格式为 `[A-Za-z0-9._:-]{1,128}`，缺失或非法返回 400。按当前状态自动切换遵循 PDF，持久化请求去重属于补充重试契约。每次新操作使用新 key，丢失响应重试时复用原 key。同一平台员工、同一 key、同一品牌返回首次持久化的完整 Brand 快照，不再次切换或写审计，即使品牌之后被编辑、切换或删除；同一员工/key 改用于其他品牌返回 409。状态、审计与去重快照在同一事务提交，事务失败可用原 key 重试。记录不自动过期；重放仍须通过当前平台身份和权限校验。
 
-品牌名称及 logo 必填，原文没有名称长度上限，不增加业务上限，LONGTEXT 仍有物理容量；描述可选最多 30 个 Unicode 码点，首字母严格单个大写 A–Z，排序缺省 0 且非负，关联平台分类可空、多选去重。新品牌默认 status=1 属补充约定，普通编辑不改变状态。品牌返回上述字段及字符串 `brandId`、整数 `status`、创建和更新时间。`GET /mall4cloud_product/admin/brand/get_brand_by_category_id?categoryId=...` 在独立商家/平台权限校验后，返回该平台分类直接绑定的已上架品牌，按排序和 ID 排列；不推断祖先绑定。尚未新增消费者 `/ua/brand` API、图片上传或商品品牌引用；品牌下架不声称级联下架商品。
+品牌名称及 logo 必填，原文没有名称长度上限，不增加业务上限，LONGTEXT 仍有物理容量；描述可选最多 30 个 Unicode 码点，首字母严格单个大写 A–Z，排序缺省 0 且非负，关联平台分类可空、多选去重。新品牌默认 status=1 属补充约定，普通编辑不改变状态。品牌返回上述字段及字符串 `brandId`、整数 `status`、创建和更新时间。`GET /mall4cloud_product/admin/brand/get_brand_by_category_id?categoryId=...` 在独立商家/平台权限校验后，返回该平台分类直接绑定的已上架品牌，按排序和 ID 排列；不推断祖先绑定。已接入商品品牌引用与删除保护；尚未新增消费者 `/ua/brand` API 或图片上传；品牌下架不声称级联下架商品。
 
 ### 本增量迁移与验证边界
 
 平台属性与品牌读取完成主记录查询后，按每批最多 500 条批量加载分类关联，保持记录顺序及关联顺序（属性按关联排序/分类 ID，品牌按分类 ID）。
 
 Flyway V7 创建 `product_platform_attr` 及分类关联，V8 创建 `product_brand` 及分类关联；V9（`V9__brand_status_idempotency.sql`）创建 `product_brand_status_request`，以 `(staff_id,request_key)` 为主键保存首次完整响应，不设置品牌外键，避免删除品牌清除重试历史。已发布 V1–V8 迁移保持不变。品牌业务 ID 使用 Leaf `product_brand`；平台与商家属性共用 `product_attr` 发号标签、分表保存。部署还需叠加 `compose.platform.yaml` 并初始化平台身份及权限，见部署说明。平台目录测试覆盖数据库规则、身份分域、HTTP 契约及审计边界，执行方式见[测试说明](../../../tests/README.md#平台商品目录验证)。
+
+## 商家商品录入、回读与编辑（product-db）
+
+依据[需求 §3.4.5–6（第 60–64 页）](../../../docs/网上商城系统--软件需求规格说明书.pdf#page=60)、[设计 §3.4.6–7（第 63–65 页）](../../../docs/网上商城系统--概要设计说明书.pdf#page=63)及商户接口表 #43、#47–48。本增量提供录入、管理详情回读和完整编辑的后端契约，尚不构成整个发布场景或交易主线完成。HTTP 方法、DTO、状态码、精确金额表示、引用与并发策略，以及下述原文未逐项规定的绑定/组合/容量限制，均为补充实现契约。
+
+### 接口与身份
+
+路径为 `/mall4cloud_product/admin/spu`，要求真实商家 Bearer 令牌，经 RBAC 实时验证 `product:spu:create/read/update` 与实际 `POST/GET/PUT`、完整路径。店铺取已验证身份，不接受客户端指定归属，平台或会员令牌不能作为商家身份。
+
+| 方法 | 请求及结果 |
+|---|---|
+| `POST` | 完整商品正文；成功返回字符串 `{spuId}`，新商品成功保存即上架（用户已确认的补充规则） |
+| `GET` | 正整数字符串 `spuId` 查询参数；仅返回本店商品管理详情，包含已下架商品 |
+| `PUT` | 完整商品正文增加字符串 `spuId`；完整替换可编辑信息，保留原上/下架状态；200 空正文 |
+
+商品正文包含 `name`、`sellingPoints`、`platformCategoryId`、`shopCategoryId`、可选 `brandId`、可空 `sortOrder`、`mainImage`、有序 `carouselImages`、可选富文本 `description`、`basicAttributes`、`salesAttributes`、`skus`。所有业务 ID 使用正整数字符串。标题、卖点、主图和两类分类必填，轮播图必需 1–9 张；排序可空，非空限制 0–32767（非负下限为补充约定）。文本不增加原文没有的业务字数限制，仍受数据库物理容量约束。图片上传和富文本编辑器不在本增量中。
+
+`basicAttributes` 为 `[{attrId,value}]`：属性必须是所选平台分类直接绑定的基本属性；值允许手工填写，同一属性不得重复。所有标记 `required:true` 的基本属性都须提交非空值。`salesAttributes` 为 `[{attrId,values:[{value,image}]}]`，最多两个轴；可引用本店销售属性或所选平台分类直接绑定的平台销售属性，值须来自对应属性目录，轴与选中值不能重复，轴名称不能冲突，仅第一个轴的值允许可选图片。严格目录绑定、来源区分及重复处理属于补充契约。
+
+`skus` 至少一条，每条为 `{skuId?,specs,price,marketPrice?,stock}`；`specs` 以销售属性 ID 为键、选中值为值，必须精确匹配已选轴，不能重复组合，允许仅提交部分笛卡尔组合；无销售轴时必须且仅能有一个空 `specs` 的 SKU。价格以 JSON 数字、元单位输入（不接受字符串价格），售价必需大于 0，市场价可空、非空非负，必须能精确转为整数分且在有符号 64 位范围内，禁止舍入；库存为非负 32 位整数，总库存按 SKU 求和并校验 64 位溢出。每 SKU 售价、市场价分别保存为分，**暂不定义 SPU 聚合最低价格字段**：原文把最低销售价称为“商品市场价”，命名冲突待确认，不能擅自改成确定规则。
+
+创建不接受客户端 SKU ID，SPU/SKU 由 Leaf 发号。编辑已有规格组合须沿用原 SKU ID，旧 ID 不允许换成其他组合且库存不得减少；真正更换组合可删除旧组合并为新组合省略 ID，由服务分配。遗漏旧 SKU 表示删除，保留 ID 更新原行；遇不可删除的 SKU 引用返回 409。不能用其他商品或店铺的 SKU ID。完整编辑保留上架状态，不能借编辑重新上架违规下架商品。
+
+请求拒绝未知字段、重复 JSON 键、尾随 JSON 及未知/重复查询参数；客户端不能写 `shopId`、`published` 或汇总库存。格式/目录绑定错误 400，无效身份 401，无权限 403，跨店铺或不存在商品/SKU 404，引用冲突 409，授权/Leaf/数据库故障 503。
+
+### 管理回读、引用与并发
+
+管理详情返回正文信息、字符串 `spuId`/`shopId`、布尔 `published`、字符串 `totalStock`、基本属性 `{attrId,name,value}` 及销售轴 `{attrId,source,name,values}` 快照。管理 SKU 返回 `skuId`、以属性 ID 为键的 `specs`、元 `price`/可空 `marketPrice`、字符串 `priceFen`/可空 `marketPriceFen` 和整数 `stock`；大整数分与汇总库存用字符串避免 JavaScript 精度损失。旧数据的新字段可空，不推测店铺归属。已有明确店铺归属的旧商品若缺少 `basic_attributes` 或 `sales_attributes` 任一快照，管理 GET/PUT 返回 409，要求运营显式迁移；不猜测属性 ID，也不静默丢弃旧规格。公共详情仍保留旧元价格和以名称为键的规格。现有公开详情 DTO、元价格和路径保持兼容，新商品上架后可由既有详情接口查询。主图映射到 `images.main`，有序轮播到 `images.thumbnails`，富文本到 `description`，`detail_images` 保持空数组、不从富文本推断；公开 SKU 的 `specs` 仍以属性名为键。
+
+写入在全局目录锁→本店锁的固定顺序及同一 MySQL 事务内进行。创建及仍上架商品的编辑要求分类含祖先、所填品牌启用；已下架商品可保留禁用但仍存在且归属/关联正确的分类品牌修改资料，编辑后仍下架。品牌可不填，填写时须直接绑定所选平台分类。商品、SKU、属性快照/引用及操作员审计共同提交，审计失败回滚。已有商品引用的品牌、平台属性或本店销售属性不允许删除（409）；目录编辑不改写商品既有快照，商品再次完整编辑按当前目录重校验。分类下架与商品录入共用锁，避免并发插入漏过下架。
+
+### 迁移、初始化与范围
+
+Flyway V10 增加卖点、品牌/排序、总库存、属性快照与引用，扩展文本和旧元价格容量，并增加精确分字段；旧记录新增字段保持可空，不猜测归属或补造精确分。V11 为平台属性增加布尔 `required`（存储 `required_flag`），默认 false，仅基本属性可为 true；它是实现原文“重要属性”所补充的标记，与搜索标志独立，完整 PUT 省略时恢复 false。
+
+[09-init-product-publication-leaf.sh](../../../scripts/mysql/init/09-init-product-publication-leaf.sh) 在 `PRODUCT_CATALOG_ENABLED=true` 时初始化 `product_spu`/`product_sku` 标签，按既有最大 ID+1、最低 6000000/7000000、步长 1000 保留更高水位。已有环境先停所有商品写入方及 Leaf，按 06→08→09 初始化后重启，不能保留缓存旧号段的 Leaf。脚本不创建示例商品或权限。
+
+本增量不含 SPU 聚合最低价格、search 商品管理分页、独立快捷编辑、违规审核/重新上架申请、删除与单独上下架接口、前端或图片上传。商品管理列表仍属于 `/mall4cloud_search/m/search/page`，不新增 `/spu/page`。验证命令见[测试说明](../../../tests/README.md)。
 
 ## 接口原文对照
 

@@ -152,7 +152,7 @@ public class ProductBrands {
         var prior =
                 db.queryForList(
                         "SELECT brand_id,response_json FROM product_brand_status_request WHERE"
-                            + " staff_id=? AND request_key=?",
+                                + " staff_id=? AND request_key=?",
                         actor.staffId(),
                         idempotencyKey);
         if (!prior.isEmpty()) {
@@ -199,6 +199,11 @@ public class ProductBrands {
         id(brandId);
         lock.acquire("0");
         get(brandId);
+        if (db.queryForObject(
+                        "SELECT COUNT(*) FROM product_spu WHERE brand_id=?", Long.class, brandId)
+                > 0)
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT, "Brand is referenced by products");
         db.update("DELETE FROM product_brand_category WHERE brand_id=?", brandId);
         db.update("DELETE FROM product_brand WHERE brand_id=?", brandId);
         audit.writePlatform(
