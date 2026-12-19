@@ -245,9 +245,9 @@ Flyway V10 增加卖点、品牌/排序、总库存、属性快照与引用，�
 
 ### 持久化、部署与验证范围
 
-所有购物车响应使用 `Cache-Control: no-store`。购物车事务使用 `READ_COMMITTED`，依次获取会员锁→全局目录锁→按店铺 ID 升序的店铺锁，避免锁前查询建立旧快照；该并发策略属于补充实现契约。
+所有购物车响应使用 `Cache-Control: no-store`。购物车事务使用 `READ_COMMITTED`；读取商品状态时依次获取会员锁→全局目录锁→按店铺 ID 升序的店铺锁，避免锁前查询建立旧快照；该并发策略属于补充实现契约。
 
-Flyway V12 在 product 库增加 `product_member_cart_lock`、`product_member_cart_item`、`product_member_cart_request` 三张表，会员内变更串行执行；购物项采用内部自增 ID 并以字符串返回，不为其增加 Leaf 标签，不改既有业务 Leaf 初始化。商品删除不清除快照或 ADD 首次响应历史。product 通过 `USER_URL` 指向 user（直启默认 `http://localhost:9105`，Compose 为 `http://user:9105`），user 仍需连通 auth、数据库并配置既有登录服务密钥。没有新增默认会员或购物车数据。
+Flyway V12 在 product 库增加 `product_member_cart_lock`、`product_member_cart_item`、`product_member_cart_request` 三张表，会员内变更串行执行；购物项采用内部自增 ID 并以字符串返回，不为其增加 Leaf 标签，不改既有业务 Leaf 初始化。商品删除不清除快照或 ADD 首次响应历史。购物车展示与统计批量关联当前商品数据，统计不解码规格；批量选择/删除先分批校验全部归属，再以每批最多 500 项更新或删除，任一失败整批回滚。product 通过 `USER_URL` 指向 user（直启默认 `http://localhost:9105`，Compose 为 `http://user:9105`），user 仍需连通 auth、数据库并配置既有登录服务密钥。没有新增默认会员或购物车数据。
 
 使用既有商品测试命令验证，范围见[测试说明](../../../tests/README.md#会员购物车验证)。前端登录跳转/删除确认、配送业务履约、促销折扣、优惠券、运费、积分、发票、地址、订单和支付仍待后续；本段不声明完整 §3.3.9 结算已完成。
 

@@ -160,7 +160,10 @@ class MemberShoppingCartController {
         cart.clear(member);
     }
 
-    @ExceptionHandler(DataAccessException.class)
+    @ExceptionHandler({
+        DataAccessException.class,
+        org.springframework.transaction.TransactionException.class
+    })
     @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
     void unavailable() {}
 
