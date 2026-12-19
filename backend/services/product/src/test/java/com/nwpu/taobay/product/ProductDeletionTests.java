@@ -374,6 +374,100 @@ class ProductDeletionTests {
         assertThat(count("product_catalog_audit")).isEqualTo(1);
     }
 
+    private int rawRequest(
+            String query,
+            String body,
+            String mediaType,
+            String token,
+            String realm,
+            boolean streaming)
+            throws Exception {
+        var payload =
+                streaming
+                        ? java.net.http.HttpRequest.BodyPublishers.ofInputStream(
+                                () ->
+                                        new java.io.ByteArrayInputStream(
+                                                body.getBytes(
+                                                        java.nio.charset.StandardCharsets.UTF_8)))
+                        : java.net.http.HttpRequest.BodyPublishers.ofString(body);
+        var request =
+                java.net.http.HttpRequest.newBuilder(
+                                java.net.URI.create(http.getRootUri() + PATH + query))
+                        .timeout(java.time.Duration.ofSeconds(10))
+                        .header("Content-Type", mediaType)
+                        .method("DELETE", payload);
+        if (token != null) request.header("Authorization", "Bearer " + token);
+        if (realm != null) request.header("X-Actor-Type", realm);
+        var client =
+                java.net.http.HttpClient.newBuilder()
+                        .version(java.net.http.HttpClient.Version.HTTP_1_1)
+                        .build();
+        return client.send(request.build(), java.net.http.HttpResponse.BodyHandlers.discarding())
+                .statusCode();
+    }
+
+    @Test
+    void formBodiesCannotSupplyOrSupplementTheQueryEvenWhenConsumedByFormFilter() throws Exception {
+        var before = snapshot();
+        for (boolean streaming : List.of(false, true)) {
+            for (String query : List.of("", "?spuId=" + SPU)) {
+                assertThat(
+                                rawRequest(
+                                        query,
+                                        "spuId=" + SPU,
+                                        "application/x-www-form-urlencoded",
+                                        "merchant",
+                                        null,
+                                        streaming))
+                        .isEqualTo(400);
+                assertThat(
+                                rawRequest(
+                                        query,
+                                        "spuId=" + SPU,
+                                        "application/x-www-form-urlencoded",
+                                        "platform",
+                                        "PLATFORM",
+                                        streaming))
+                        .isEqualTo(400);
+                assertThat(
+                                rawRequest(
+                                        query,
+                                        "spuId=" + SPU,
+                                        "application/x-www-form-urlencoded",
+                                        null,
+                                        null,
+                                        streaming))
+                        .isEqualTo(401);
+            }
+        }
+        assertThat(snapshot()).isEqualTo(before);
+        assertThat(count("product_catalog_audit")).isZero();
+    }
+
+    @Test
+    void authenticationPrecedesBodyHandlingWithInvalidOrUnsupportedMediaTypes() throws Exception {
+        var before = snapshot();
+        for (String media :
+                List.of(
+                        "invalid",
+                        "application/json; charset=not-a-charset",
+                        "application/octet-stream")) {
+            assertThat(rawRequest("?spuId=" + SPU, "{}", media, null, null, false)).isEqualTo(401);
+            assertThat(rawRequest("?spuId=" + SPU, "{}", media, "forbidden", null, false))
+                    .isEqualTo(403);
+            assertThat(rawRequest("?spuId=" + SPU, "{}", media, "merchant", null, false))
+                    .isEqualTo(400);
+            assertThat(rawRequest("?spuId=" + SPU, "{}", media, null, "PLATFORM", false))
+                    .isEqualTo(401);
+            assertThat(rawRequest("?spuId=" + SPU, "{}", media, "forbidden", "PLATFORM", false))
+                    .isEqualTo(403);
+            assertThat(rawRequest("?spuId=" + SPU, "{}", media, "platform", "PLATFORM", false))
+                    .isEqualTo(400);
+        }
+        assertThat(snapshot()).isEqualTo(before);
+        assertThat(count("product_catalog_audit")).isZero();
+    }
+
     @Test
     void deletionWaitsForGlobalLockThenAuditsLatestCommittedSkuSet() throws Exception {
         lockAndDelete(true);

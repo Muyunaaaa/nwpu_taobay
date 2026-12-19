@@ -43,14 +43,14 @@ class ProductDeletionAvailabilityTests {
             doThrow(failure).when(deletion).deletePlatform(platformActor, "1");
             http.perform(
                             delete(path)
-                                    .param("spuId", "1")
+                                    .queryParam("spuId", "1")
                                     .header("Authorization", "Bearer merchant"))
                     .andExpect(status().isServiceUnavailable())
                     .andExpect(header().string("Cache-Control", "no-store"))
                     .andExpect(content().string(""));
             http.perform(
                             delete(path)
-                                    .param("spuId", "1")
+                                    .queryParam("spuId", "1")
                                     .header("Authorization", "Bearer platform")
                                     .header("X-Actor-Type", "PLATFORM"))
                     .andExpect(status().isServiceUnavailable())
