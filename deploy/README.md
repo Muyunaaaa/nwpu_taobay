@@ -121,6 +121,12 @@ docker compose @platformArgs ps
 
 Flyway V10 增加商品录入字段、属性引用及每 SKU 精确分，同时兼容既有元存储，旧记录新字段保持可空；V11 增加平台基本属性补充 `required` 标记，默认 false、独立于搜索标志，销售属性不得为 true。既有迁移不重写。须经可信 RBAC 流程配置绑定 `POST/GET/PUT /mall4cloud_product/admin/spu` 的商家 `product:spu:create/read/update` 资源、角色及员工关联，不创建默认授权、账号或商品。完整请求/回读及下架商品编辑规则见[商品契约](../backend/services/product/README.md#商家商品录入回读与编辑product-db)。新保存商品按用户确认直接上架，编辑保留状态；SPU 聚合最低价格命名待确认，搜索管理分页、完整发布场景及前端仍未完成。
 
+## 商家商品快捷编辑
+
+沿用商品/目录部署与 `product-db`，无需新增迁移、数据库、Leaf 标签或初始化脚本。经可信 RBAC 流程另行配置商家 `product:spu:update_data`，精确绑定 `PUT /mall4cloud_product/m/spu/update_spu_data`，再关联角色与员工；已有完整编辑权限不自动授予该路径。无默认授权或账号。
+
+接口只修改名称、售价、非递减库存和序号，保留上/下架状态及 SKU 身份。实际方法、局部更新 DTO 与错误码见[快捷编辑契约](../backend/services/product/README.md#商家商品快捷编辑product-db)。本配置不代表搜索管理列表、单独上下架/删除、违规重上架审批或前端已完成。
+
 ## 会员购物车基础
 
 购物车沿用 `product-db`，Flyway V12 持久化会员锁、购物项及 ADD 幂等记录。内部购物项 ID 不需要新数据库、Leaf 标签或发号初始化脚本。沿用商品/目录覆盖文件，并为 Compose 中的 product 配置 `USER_URL=http://user:9105`（直启默认 `http://localhost:9105`）。user 的既有本人资料接口负责通过 auth 校验会话及会员当前启用状态；需保持 user/auth/数据库/Redis 可达并沿用登录密钥配置。product 携带会员 Bearer 访问本人接口，不读取 user 数据库，也不信任客户端会员 ID 头。
