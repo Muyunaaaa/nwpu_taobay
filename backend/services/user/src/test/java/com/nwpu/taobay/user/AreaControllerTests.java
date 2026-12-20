@@ -1,52 +1,61 @@
 package com.nwpu.taobay.user;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.nwpu.taobay.user.area.AreaController;
-import com.nwpu.taobay.user.area.AreaController.Area;
-import java.util.HashSet;
+import com.nwpu.taobay.user.area.AreaDirectory.Area;
 import java.util.List;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+@SpringBootTest
+@AutoConfigureMockMvc
 class AreaControllerTests {
     private static final String BASE = "/mall4cloud_user/area/";
     private static final ObjectMapper mapper = new ObjectMapper();
-    private static MockMvc http;
-
-    @BeforeAll
-    static void setup() throws Exception {
-        http = MockMvcBuilders.standaloneSetup(new AreaController(mapper)).build();
-    }
+    @Autowired MockMvc http;
 
     @Test
-    void snapshotHasUniqueSortedIdsAndEveryParentPrecedesItsChildren() throws Exception {
+    void seedHasUniqueSortedCodesAndCompletePaths() throws Exception {
         var areas = query("list");
-        assertThat(areas).hasSize(3881).extracting(Area::id).isSorted().doesNotHaveDuplicates();
-        var seen = new HashSet<>(List.of("0"));
+        assertThat(areas).hasSize(3468).extracting(Area::id).isSorted().doesNotHaveDuplicates();
+        var parents = areas.stream().map(Area::pid).collect(java.util.stream.Collectors.toSet());
         for (Area area : areas) {
             assertThat(area.name()).isNotBlank();
             assertThat(area.id()).matches("[1-9][0-9]{5}");
             String expected = area.id().endsWith("0000") ? "0" : area.id().endsWith("00")
                     ? area.id().substring(0, 2) + "0000" : area.id().substring(0, 4) + "00";
             assertThat(area.pid()).isEqualTo(expected);
-            assertThat(seen).contains(area.pid());
-            seen.add(area.id());
+            if (area.supported() && area.id().endsWith("00")) assertThat(parents).contains(area.id());
+        }
+    }
+
+    @Test
+    void taiwanIsVisibleWithAMessageButNeverOffersAnAddressPath() throws Exception {
+        var taiwan = new Area("710000", "0", "台湾省", false, "暂不支持");
+        assertThat(query("list_by_pid?pid=0")).filteredOn(a -> !a.supported()).containsExactly(taiwan);
+        assertThat(query("list")).filteredOn(a -> a.id().startsWith("71")).containsExactly(taiwan);
+        http.perform(get(BASE + "list_by_pid?pid=710000")).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("AREA_UNSUPPORTED"))
+                .andExpect(jsonPath("$.detail").value("暂不支持"));
+        for (String oldCity : List.of("710200", "711100", "711400")) {
+            assertThat(query("list_by_pid?pid=" + oldCity)).isEmpty();
         }
     }
 
     @Test
     void returnsOnlyDirectChildrenIncludingMunicipalities() throws Exception {
-        assertThat(query("list_by_pid?pid=0")).hasSize(34).contains(new Area("610000", "0", "陕西省"));
-        assertThat(query("list_by_pid?pid=610000")).contains(new Area("610100", "610000", "西安市"))
+        assertThat(query("list_by_pid?pid=0")).hasSize(34).contains(new Area("610000", "0", "陕西省", true, null));
+        assertThat(query("list_by_pid?pid=610000")).contains(new Area("610100", "610000", "西安市", true, null))
                 .allMatch(area -> area.pid().equals("610000"));
-        assertThat(query("list_by_pid?pid=610100")).contains(new Area("610116", "610100", "长安区"));
-        assertThat(query("list_by_pid?pid=110000")).containsExactly(new Area("110100", "110000", "北京市"));
+        assertThat(query("list_by_pid?pid=610100")).contains(new Area("610116", "610100", "长安区", true, null));
+        assertThat(query("list_by_pid?pid=110000")).containsExactly(new Area("110100", "110000", "北京市", true, null));
         assertThat(query("list_by_pid?pid=610116")).isEmpty();
         assertThat(query("list_by_pid?pid=999999")).isEmpty();
     }

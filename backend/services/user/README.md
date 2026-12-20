@@ -72,12 +72,22 @@ Flyway 迁移创建会员账号表，保存会员 ID、唯一手机号、BCrypt 
 
 ### 省市区查询
 
-用户端接口 #46、#47 的参数和响应字段按以下约定实现。两个接口都返回按编码升序排列的 JSON 数组，示例元素为 `{"id":"610100","pid":"610000","name":"西安市"}`。
+用户端接口 #46、#47 支持匿名 GET。成功响应为按地区编码升序排列的数组，`id` 和 `pid` 均为字符串。
 
-- `GET /mall4cloud_user/area/list` 返回完整的省、市、区县扁平列表，不接受参数。
-- `GET /mall4cloud_user/area/list_by_pid?pid=0` 返回省级列表。将 `0` 换成首位非零的六位地区编码可查直属下级，叶节点或未收录的编码返回 `[]`。缺少、重复、格式错误的 `pid` 或任一接口收到额外参数均返回 400。
+- `GET /mall4cloud_user/area/list` 返回所有可见地区，不接受参数。
+- `GET /mall4cloud_user/area/list_by_pid?pid=0` 返回省级列表。传入首位非零的六位地区编码可查直属下级，例如 `pid=610000` 返回的西安市条目为 `{"id":"610100","pid":"610000","name":"西安市","supported":true}`。
+- 台湾省保留为 `{"id":"710000","pid":"0","name":"台湾省","supported":false,"message":"暂不支持"}`。选择器遇到 `supported=false` 应显示 `message` 并停止选择，不能将该项当作可用的收货地址。直接查 `pid=710000` 返回 HTTP 422，响应包含 `code=AREA_UNSUPPORTED` 和 `detail=暂不支持`。
+- 正常叶节点、已隐藏和未知编码返回 `[]`。缺失、重复、非法的 `pid` 或任一接口收到额外参数均返回 400。缓存需要加载但数据库不可用时返回 503。
 
-启动时从 [本地快照](src/main/resources/areas/areas.json) 加载数据，来源为 [@vant/area-data 2.2.0](src/main/resources/areas/LICENSE.txt)。父级按原包的两位、四位编码前缀关联，省级父编码为 `0`。快照不会自动更新，升级时请同时核对来源、许可及 `AreaControllerTests` 中的条目数。仓库根目录运行 `.\backend\mvnw.cmd -f backend/pom.xml -pl services/user -Dtest=AreaControllerTests test` 可离线验证地区数据与查询行为（Maven 依赖需已缓存）。
+#### 地区数据维护
+
+Flyway [V3](src/main/resources/db/migration/V3__create_area.sql) 创建 MySQL 表 `area`，[V4](src/main/resources/db/migration/V4__seed_area.sql) 导入 3,468 条初始数据，来自 [@vant/area-data 2.2.0](src/main/resources/areas/LICENSE.txt)，已排除台湾省下级记录。这是收货地址选择数据，未与官方区划实时同步。
+
+- 内部主键 `id` 和父键 `parent_id` 负责关联。对外的 `id` 使用 `area_code`，`pid` 使用父级的 `area_code`，省级父键在库中为 NULL。父级必须比子级高一级。
+- 通过新版本迁移或受控数据库事务维护数据。先写父级再写子级，核对编码和同级名称后提交。保留旧主键与编码，停用时设 `status='DISABLED'`。暂不支持时设 `UNSUPPORTED`，该项可见且带提示。两种状态都隐藏整棵下级目录。恢复 `ACTIVE` 前应先核实并补齐下级数据。
+- 各实例首次查询时读取数据库，两个接口共享本地缓存。默认 5 分钟后由下一次查询刷新。环境变量 `AREA_CACHE_TTL` 支持 ISO 8601 时长，如 `PT1M`，`PT0S` 表示每次读取数据库。刷新失败不会继续提供过期数据。
+
+启动 Docker 后，从仓库根目录运行 `.\backend\mvnw.cmd -f backend/pom.xml -pl services/user -am verify`，使用隔离的 MySQL 8.4 验证迁移、查询、状态和缓存。
 
 ## 接口原文对照
 

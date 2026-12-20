@@ -64,12 +64,22 @@ This increment establishes ownership for shopper self data, not complete RBAC, b
 
 ### Region queries (translation of the Chinese README)
 
-Shopper endpoints #46 and #47 use the following parameter and response conventions. Both return JSON arrays sorted by ascending code. A sample entry is `{"id":"610100","pid":"610000","name":"西安市"}`.
+Shopper endpoints #46 and #47 accept anonymous GET requests. Successful responses are arrays sorted by ascending area code. Both `id` and `pid` are strings.
 
-- `GET /mall4cloud_user/area/list` returns the flat list of provinces, cities and districts and accepts no parameters.
-- `GET /mall4cloud_user/area/list_by_pid?pid=0` returns the provincial level. Replace `0` with a six-digit code starting with a nonzero digit to list direct children. Leaves and unknown codes return `[]`. A missing, repeated or malformed `pid`, or an extra parameter on either endpoint, returns 400.
+- `GET /mall4cloud_user/area/list` returns all visible areas and accepts no parameters.
+- `GET /mall4cloud_user/area/list_by_pid?pid=0` returns provinces. A six-digit code starting with a nonzero digit selects direct children. For example, the Xi'an entry for `pid=610000` is `{"id":"610100","pid":"610000","name":"西安市","supported":true}`.
+- Taiwan remains visible as `{"id":"710000","pid":"0","name":"台湾省","supported":false,"message":"暂不支持"}`. On `supported=false`, show `message`, stop the picker and prevent use as a shipping address. A direct request for `pid=710000` returns HTTP 422 with `code=AREA_UNSUPPORTED` and `detail=暂不支持`.
+- Supported leaves, hidden and unknown codes return `[]`. Missing, repeated or invalid `pid` and extra parameters on either endpoint return 400. A database outage during cache loading returns 503.
 
-The service loads a [local snapshot](src/main/resources/areas/areas.json) from [@vant/area-data 2.2.0](src/main/resources/areas/LICENSE.txt) at startup. It uses the upstream two- and four-digit prefixes to identify parents, with `0` above provinces. Updates are manual. Check the source, license and count in `AreaControllerTests` when upgrading. From the repository root, run `.\backend\mvnw.cmd -f backend/pom.xml -pl services/user -Dtest=AreaControllerTests test` to check the data and queries offline with cached Maven dependencies.
+#### Maintaining area data
+
+Flyway [V3](src/main/resources/db/migration/V3__create_area.sql) creates the MySQL `area` table. [V4](src/main/resources/db/migration/V4__seed_area.sql) seeds 3,468 rows from [@vant/area-data 2.2.0](src/main/resources/areas/LICENSE.txt), excluding descendants of Taiwan. This shipping address dataset has no live connection to official administrative registries.
+
+- Internal keys `id` and `parent_id` define relationships. Public `id` is the `area_code`, and `pid` is the parent's `area_code`. Provincial rows have a NULL parent. Parents must be exactly one level above their children.
+- Apply changes in a new migration or controlled database transaction. Insert parents first and check codes and sibling names before committing. Preserve old keys and codes. Use `DISABLED` to hide a row or `UNSUPPORTED` to keep it visible with a message. Both hide all descendants. Verify and complete the child data before restoring `ACTIVE`.
+- Each instance loads both lists into one local cache on first access. The next query after five minutes refreshes the cache by default. Set `AREA_CACHE_TTL` to an ISO 8601 duration such as `PT1M`, or `PT0S` to query every time. Failed refreshes never serve expired data.
+
+With Docker running, use `.\backend\mvnw.cmd -f backend/pom.xml -pl services/user -am verify` from the repository root to check migrations, queries, status and caching against isolated MySQL 8.4.
 
 ## Interface design records
 
