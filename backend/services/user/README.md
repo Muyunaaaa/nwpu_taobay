@@ -4,7 +4,7 @@
 
 职责：注册、个人资料、地区和收货地址。登录由 auth 提供；积分接口待补充设计。
 
-设计接口前缀：`/mall4cloud_user`。接口表中的代表路径或路径族：ua/user/register、user_addr、area/list。已实现注册后端与本人会员基础详情接口；地址、地区等业务接口尚未实现。
+设计接口前缀为 `/mall4cloud_user`。已实现注册、本人会员基础详情和省市区查询。收货地址管理待实现。
 
 - IDEA 入口：`com.nwpu.taobay.user.UserApplication`。
 - 默认端口：9105；可通过 `SERVER_PORT` 修改。
@@ -61,7 +61,7 @@ Flyway 迁移创建会员账号表，保存会员 ID、唯一手机号、BCrypt 
 | 路径 | 当前访问规则 |
 |---|---|
 | `GET /actuator/health`，`POST /mall4cloud_user/ua/user/register` | 无需登录；注册仍执行原有格式、协议和验证码校验 |
-| `GET /mall4cloud_user/area/list`、`GET /mall4cloud_user/area/list_by_pid` | 公开路径预留，业务尚未实现，当前返回 404 |
+| `GET /mall4cloud_user/area/list`、`GET /mall4cloud_user/area/list_by_pid` | 公开只读，支持全量及按父级查询 |
 | `POST /internal/member-credentials/verify` | 服务密钥验证，保持原有规则，网关不转发 |
 | `/mall4cloud_user/a/**`、`/mall4cloud_user/user_addr` 及其子路径 | 必须验证消费者会话；本轮仅实现上述本人详情接口 |
 | 其他路径（包含商户 `/m/**`、平台 `/p/**`） | 默认拒绝；消费者令牌不授予商户或平台权限 |
@@ -69,6 +69,36 @@ Flyway 迁移创建会员账号表，保存会员 ID、唯一手机号、BCrypt 
 缺少、伪造、过期、已刷新或已退出的令牌返回 401；当前账号已禁用或删除也返回 401。有效消费者访问未授权路径返回 403。auth、Redis、服务认证配置或会员数据库故障返回 503，不能跳过校验。`AUTH_URL` 默认为 `http://localhost:9101`，`LOGIN_SERVICE_TOKEN` 复用 auth/user 已有的独立登录服务密钥（至少 32 字符），Feign 连接/读取超时为 2/3 秒，不自动重试或记录请求正文。直连 user 也执行相同规则；网关继续负责路由。
 
 这是消费者本人数据边界的增量，不替代设计中的完整 RBAC、按钮权限或其他业务服务授权。地址接口仍待实现，后续必须按已验证会员 ID 校验每条地址的归属。`MemberAuthorizationTests` 使用真实 MySQL 与 auth HTTP 测试服务验证两名会员隔离、伪造身份头、禁用/删除账号、默认拒绝和依赖故障。真实 auth/user/网关联调见 [tests](../../../tests/README.md)。
+
+### 省市区查询
+
+用户端接口 #46、#47 支持匿名 GET。成功响应为按地区编码升序排列的数组，`id` 和 `pid` 均为字符串。
+
+- `GET /mall4cloud_user/area/list` 返回所有可见地区，不接受参数。
+- `GET /mall4cloud_user/area/list_by_pid?pid=0` 返回省级列表。传入首位非零的六位地区编码可查直属下级，例如 `pid=610000` 返回的西安市条目为 `{"id":"610100","pid":"610000","name":"西安市","supported":true}`。
+- 台湾省保留为 `{"id":"710000","pid":"0","name":"台湾省","supported":false,"message":"暂不支持"}`。选择器遇到 `supported=false` 应显示 `message` 并停止选择，不能将该项当作可用的收货地址。直接查 `pid=710000` 返回 HTTP 422，响应包含 `code=AREA_UNSUPPORTED` 和 `detail=暂不支持`。
+- 正常叶节点、已隐藏和未知编码返回 `[]`。缺失、重复、非法的 `pid` 或任一接口收到额外参数均返回 400。缓存需要加载但数据库不可用时返回 503。
+
+#### 地区数据维护
+
+Flyway [V3](src/main/resources/db/migration/V3__create_area.sql) 创建 MySQL 表 `area`，[V4](src/main/resources/db/migration/V4__seed_area.sql) 导入 3,468 条初始数据，来自 [@vant/area-data 2.2.0](src/main/resources/areas/LICENSE.txt)，已排除台湾省下级记录。这是收货地址选择数据，未与官方区划实时同步。
+
+[V5](src/main/resources/db/migration/V5__enforce_exact_area_status.sql) 清理并禁止状态值末尾的空格。[V6](src/main/resources/db/migration/V6__update_shipping_areas.sql) 对照[民政部 2023 年区划代码](https://www.mca.gov.cn/mzsj/xzqh/2023/202301xzqh.html)和[中山市镇街名录](https://www.zs.gov.cn/links/zjjg.html)，停用港闸区、梅列区、长岛县、东升镇，更新民众街道、南朗街道的名称。中山镇街沿用商城六位编码。
+
+[V7](src/main/resources/db/migration/V7__deduplicate_zones_and_update_jiayuguan.sql) 停用秦皇岛、长春、苏州、合肥、威海、郑州的 9 个重复园区别名，保留对应的完整名称或行政区。按[嘉峪关市镇街名录](https://www.jyg.gov.cn/zfxxgk/bmjdxzptlj/index.html)保留三镇，停用三个旧区和“市辖区”占位项，为雄关街道、钢城街道分配商城编码 `620296`、`620297`。
+
+[V8](src/main/resources/db/migration/V8__retire_duplicate_zone_aliases.sql) 停用廊坊、淮安、扬州、宿州、济南、烟台、济宁、周口的 8 个重复简称，沿用 `411671` 显示[周口临港开发区](https://zklgkfq.zhoukou.gov.cn/)。
+
+[V9](src/main/resources/db/migration/V9__require_visible_area_names.sql) 名称至少要包含一个不属于空白、控制符或格式符的字符。升级时，纯空白或仅含上述字符的记录保留原主键和编码，名称改为 `待核实-地区编码`。所有以 `待核实-` 开头的记录都会停用，连同下级一起隐藏。核实并改正名称后才能恢复可见。
+
+[V10](src/main/resources/db/migration/V10__add_cenling_and_caohu.sql) 根据新疆维吾尔自治区政府 2026 年公告，在喀什地区下新增[岑岭县](https://www.xinjiang.gov.cn/xinjiang/tzgg/202603/285e5d25b8ad4eae8df6b0f0efe847f6.shtml)（653132），在自治区直辖县级行政区划下新增[草湖市](https://www.xinjiang.gov.cn/xinjiang/tzgg/202604/3691350b13064945947d8f78933ccb3e.shtml)（659013）。默认可见 3,447 条，含暂不支持的台湾省。
+
+- 内部主键 `id` 和父键 `parent_id` 负责关联。对外的 `id` 使用 `area_code`，`pid` 使用父级的 `area_code`，省级父键在库中为 NULL。父级必须比子级高一级。
+- 通过新版本迁移或受控数据库事务维护数据。先写父级再写子级，核对编码和同级名称后提交。保留旧主键与编码，停用时设 `status='DISABLED'`。暂不支持时设 `UNSUPPORTED`，该项可见且带提示。两种状态都隐藏整棵下级目录。恢复 `ACTIVE` 前应先核实并补齐下级数据。
+- 各实例的两个接口共享本地缓存。首次查询及默认 5 分钟过期后的下一次查询读取 MySQL。环境变量 `AREA_CACHE_TTL` 支持 ISO 8601 时长，如 `PT1M`，`PT0S` 表示不缓存成功结果。
+- 同一实例只执行一次并发刷新，其他请求最多等待 1 秒。刷新请求的 SQL 超时为 2 秒，单次网络读取超时最多 4 秒，使用后恢复连接原设置。这两个限制分别生效，整个请求可能耗时更长。等待超时或数据库访问失败时返回 503，不提供过期数据。数据库访问失败后 5 秒内直接返回 503，之后由下一次请求重试。
+
+启动 Docker 后，从仓库根目录运行 `.\backend\mvnw.cmd -f backend/pom.xml -pl services/user -am verify`，使用隔离的 MySQL 8.4 验证迁移、查询、状态和缓存。
 
 ## 接口原文对照
 

@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-Registration, personal profiles, regions and shipping addresses. Registration and the own-member basic profile endpoint are implemented; address and region handlers remain pending. Login belongs to auth; points interfaces need further design.
+Registration, personal profiles, regions and shipping addresses. Registration, the member's own basic profile and region queries are implemented. Shipping address management is pending. Login belongs to auth. Points interfaces need further design.
 
 - Entry point in IDEA: `com.nwpu.taobay.user.UserApplication`.
 - Default port: 9105 (override with SERVER_PORT).
@@ -53,7 +53,7 @@ The original table spells the path `/mall4cloud_user/a/user//ma/user_detail_info
 | Path | Current access rule |
 |---|---|
 | `GET /actuator/health`, `POST /mall4cloud_user/ua/user/register` | No login required; registration retains its validation, agreement and code checks |
-| `GET /mall4cloud_user/area/list`, `GET /mall4cloud_user/area/list_by_pid` | Reserved public paths; business handlers remain unimplemented and return 404 |
+| `GET /mall4cloud_user/area/list`, `GET /mall4cloud_user/area/list_by_pid` | Public read-only lists of all areas or direct children |
 | `POST /internal/member-credentials/verify` | Existing service-secret check; never routed by the gateway |
 | `/mall4cloud_user/a/**`, `/mall4cloud_user/user_addr` and descendants | Require a verified shopper session; only the own-profile endpoint above is implemented here |
 | All other paths, including merchant `/m/**` and platform `/p/**` | Denied by default; shopper tokens confer no merchant/platform permissions |
@@ -61,6 +61,36 @@ The original table spells the path `/mall4cloud_user/a/user//ma/user_detail_info
 Missing, forged, expired, rotated or logged-out tokens return 401, as do disabled or deleted accounts. Valid shoppers accessing unauthorized paths receive 403. Auth, Redis, service-authentication configuration or member-database failures return 503 without bypassing validation. `AUTH_URL` defaults to `http://localhost:9101`. `LOGIN_SERVICE_TOKEN` reuses the existing independent auth/user login secret of at least 32 characters. Feign uses 2/3-second connect/read timeouts without retries or request-body logging. Direct user requests enforce the same rules; the gateway continues to route requests.
 
 This increment establishes ownership for shopper self data, not complete RBAC, button permissions or authorization across other services. Address handlers remain pending and must verify each address against the authenticated member ID when implemented. `MemberAuthorizationTests` uses real MySQL and an auth HTTP fixture for two-member isolation, identity-header forgery, disabled/deleted accounts, default denial and dependency failures. See [project tests](../../../tests/README.en.md) for real auth/user/gateway verification.
+
+### Region queries (translation of the Chinese README)
+
+Shopper endpoints #46 and #47 accept anonymous GET requests. Successful responses are arrays sorted by ascending area code. Both `id` and `pid` are strings.
+
+- `GET /mall4cloud_user/area/list` returns all visible areas and accepts no parameters.
+- `GET /mall4cloud_user/area/list_by_pid?pid=0` returns provinces. A six-digit code starting with a nonzero digit selects direct children. For example, the Xi'an entry for `pid=610000` is `{"id":"610100","pid":"610000","name":"西安市","supported":true}`.
+- Taiwan remains visible as `{"id":"710000","pid":"0","name":"台湾省","supported":false,"message":"暂不支持"}`. On `supported=false`, show `message`, stop the picker and prevent use as a shipping address. A direct request for `pid=710000` returns HTTP 422 with `code=AREA_UNSUPPORTED` and `detail=暂不支持`.
+- Supported leaves, hidden and unknown codes return `[]`. Missing, repeated or invalid `pid` and extra parameters on either endpoint return 400. A database outage during cache loading returns 503.
+
+#### Maintaining area data
+
+Flyway [V3](src/main/resources/db/migration/V3__create_area.sql) creates the MySQL `area` table. [V4](src/main/resources/db/migration/V4__seed_area.sql) seeds 3,468 rows from [@vant/area-data 2.2.0](src/main/resources/areas/LICENSE.txt), excluding descendants of Taiwan. This shipping address dataset has no live connection to official administrative registries.
+
+[V5](src/main/resources/db/migration/V5__enforce_exact_area_status.sql) removes and rejects trailing spaces in status values. Based on the [2023 Ministry of Civil Affairs codes](https://www.mca.gov.cn/mzsj/xzqh/2023/202301xzqh.html) and [Zhongshan township directory](https://www.zs.gov.cn/links/zjjg.html), [V6](src/main/resources/db/migration/V6__update_shipping_areas.sql) disables Gangzha, Meilie, Changdao and Dongsheng and renames Minzhong and Nanlang to subdistricts. Zhongshan retains the storefront's six-digit IDs.
+
+[V7](src/main/resources/db/migration/V7__deduplicate_zones_and_update_jiayuguan.sql) retires nine duplicate zone aliases across Qinhuangdao, Changchun, Suzhou, Hefei, Weihai and Zhengzhou, retaining each full name or corresponding district. Following [Jiayuguan’s directory](https://www.jyg.gov.cn/zfxxgk/bmjdxzptlj/index.html), it keeps three towns, retires three former districts and a placeholder, and assigns storefront IDs `620296` and `620297` to Xiongguan and Gangcheng subdistricts.
+
+[V8](src/main/resources/db/migration/V8__retire_duplicate_zone_aliases.sql) retires eight duplicate aliases in Langfang, Huai’an, Yangzhou, Suzhou (Anhui), Jinan, Yantai, Jining and Zhoukou. [Zhoukou Lingang Development Zone](https://zklgkfq.zhoukou.gov.cn/) retains storefront ID `411671`.
+
+[V9](src/main/resources/db/migration/V9__require_visible_area_names.sql) requires at least one character outside whitespace, control and format characters. On upgrade, rows that fail this check retain their IDs and codes and receive the name `待核实-<area_code>`. All rows with the `待核实-` prefix are disabled, hiding their descendants too. Verify and correct the name before making the row visible again.
+
+[V10](src/main/resources/db/migration/V10__add_cenling_and_caohu.sql) adds [Cenling County](https://www.xinjiang.gov.cn/xinjiang/tzgg/202603/285e5d25b8ad4eae8df6b0f0efe847f6.shtml) (653132) under Kashgar and [Caohu City](https://www.xinjiang.gov.cn/xinjiang/tzgg/202604/3691350b13064945947d8f78933ccb3e.shtml) (659013) under Xinjiang’s directly administered county-level divisions, following the 2026 regional announcements. The default list has 3,447 visible rows, including the unsupported Taiwan entry.
+
+- Internal keys `id` and `parent_id` define relationships. Public `id` is the `area_code`, and `pid` is the parent's `area_code`. Provincial rows have a NULL parent. Parents must be exactly one level above their children.
+- Apply changes in a new migration or controlled database transaction. Insert parents first and check codes and sibling names before committing. Preserve old keys and codes. Use `DISABLED` to hide a row or `UNSUPPORTED` to keep it visible with a message. Both hide all descendants. Verify and complete the child data before restoring `ACTIVE`.
+- Both endpoints share a local cache per instance. The first request and the next request after expiry read MySQL. The default lifetime is five minutes. Set `AREA_CACHE_TTL` to an ISO 8601 duration such as `PT1M`, or `PT0S` to disable caching successful results.
+- One request refreshes the cache while others wait up to one second. The refresh sets a two-second SQL timeout and limits each network read to four seconds, restoring the connection setting afterwards. These limits apply separately, so the entire request can take longer. Wait timeouts and database failures return 503 without serving expired data. After a database failure, requests return 503 immediately for five seconds. The next request then retries.
+
+With Docker running, use `.\backend\mvnw.cmd -f backend/pom.xml -pl services/user -am verify` from the repository root to check migrations, queries, status and caching against isolated MySQL 8.4.
 
 ## Interface design records
 
