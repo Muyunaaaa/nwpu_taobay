@@ -1,6 +1,8 @@
 package com.nwpu.taobay.user;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nwpu.taobay.user.account.MemberAccounts;
+import com.nwpu.taobay.user.address.MemberAddresses;
 import com.nwpu.taobay.user.profile.MemberProfiles;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
@@ -18,10 +20,12 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class MemberAuthorizationTests {
     private static final String PROFILE = "/mall4cloud_user/a/user/ma/user_detail_info";
+    private static final String ADDRESSES = "/mall4cloud_user/user_addr/list";
     private static final String SERVICE_TOKEN = "independent-member-session-service-token-32chars";
     private static final String FIRST = "a".repeat(32) + "." + "b".repeat(64);
     private static final String SECOND = "c".repeat(32) + "." + "d".repeat(64);
@@ -32,6 +36,8 @@ class MemberAuthorizationTests {
     @Autowired TestRestTemplate http;
     @Autowired MemberAccounts accounts;
     @Autowired JdbcTemplate jdbc;
+    @Autowired ObjectMapper mapper;
+    @MockitoSpyBean MemberAddresses addresses;
     @MockitoSpyBean MemberProfiles profiles;
 
     @DynamicPropertySource
@@ -51,7 +57,10 @@ class MemberAuthorizationTests {
     }
 
     @AfterEach
-    void clear() { jdbc.update("DELETE FROM member_account WHERE id IN (10071, 10072)"); }
+    void clear() {
+        jdbc.update("DELETE FROM member_address WHERE member_id IN (10071, 10072)");
+        jdbc.update("DELETE FROM member_account WHERE id IN (10071, 10072)");
+    }
 
     @AfterAll
     static void stop() { auth.stop(0); }
@@ -75,6 +84,70 @@ class MemberAuthorizationTests {
         assertThat(second.getBody()).contains("13800000072").doesNotContain("13800000071");
         jdbc.update("UPDATE member_account SET membership_level = 'VIP', points = 123 WHERE id = 10071");
         assertThat(profile(FIRST).getBody()).contains("VIP", "\"points\":\"123\"");
+    }
+
+    @Test
+    void listsOnlyOwnedAddressesByDescendingIdIgnoringIdentityHeaders() throws Exception {
+        jdbc.update("""
+                INSERT INTO member_address (id, member_id, recipient, phone, district_id, detail) VALUES
+                (20, 10071, '甲', '13800000001', 610116, '测试路一号'),
+                (30, 10072, '乙', '13800000002', 610116, '测试路二号'),
+                (9007199254740993, 10071, '丙', '13800000003', 610116, '测试路三号')
+                """);
+        var first = get(ADDRESSES, FIRST);
+        assertThat(first.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(first.getHeaders().getCacheControl()).contains("no-store");
+        var list = mapper.readTree(first.getBody());
+        assertThat(list.size()).isEqualTo(2);
+        assertThat(list.get(0)).isEqualTo(mapper.readTree("""
+                {"addressId":"9007199254740993","recipient":"丙","phone":"13800000003",
+                 "provinceId":"610000","provinceName":"陕西省","cityId":"610100","cityName":"西安市",
+                 "districtId":"610116","districtName":"长安区","detail":"测试路三号","supported":true}
+                """));
+        assertThat(list.get(1).path("addressId").asText()).isEqualTo("20");
+        var second = mapper.readTree(get(ADDRESSES, SECOND).getBody());
+        assertThat(second.size()).isOne();
+        assertThat(second.get(0).path("addressId").asText()).isEqualTo("30");
+    }
+
+    @Test
+    void emptyAddressListRequiresActiveSessionAndAcceptsNoSelectors() {
+        assertThat(get(ADDRESSES, FIRST).getBody()).isEqualTo("[]");
+        for (String query : new String[]{"?memberId=10072", "?userId=10072", "?addressId=20", "?extra="}) {
+            assertThat(get(ADDRESSES + query, FIRST).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        }
+        jdbc.update("UPDATE member_account SET status = 'DISABLED' WHERE id = 10071");
+        assertThat(get(ADDRESSES, FIRST).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void savedAddressTracksAreaStatusAndRequiresADistrict() throws Exception {
+        String insert = """
+                INSERT INTO member_address (id, member_id, recipient, phone, district_id, detail)
+                VALUES (40, 10071, '甲', '13800000001', ?, '测试路一号')
+                """;
+        assertThatThrownBy(() -> jdbc.update(insert, 610100))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class)
+                .hasMessageContaining("fk_address_district");
+        jdbc.update(insert, 610116);
+        try {
+            jdbc.update("UPDATE area SET status = 'UNSUPPORTED' WHERE id = 610100");
+            var saved = mapper.readTree(get(ADDRESSES, FIRST).getBody()).get(0);
+            assertThat(saved.path("addressId").asText()).isEqualTo("40");
+            assertThat(saved.path("supported").booleanValue()).isFalse();
+        } finally {
+            jdbc.update("UPDATE area SET status = 'ACTIVE' WHERE id = 610100");
+        }
+        assertThat(mapper.readTree(get(ADDRESSES, FIRST).getBody()).get(0).path("supported").booleanValue()).isTrue();
+    }
+
+    @Test
+    void addressReadFailureDoesNotReturnAnEmptyListOrExposeDetails() {
+        org.mockito.Mockito.doThrow(new org.springframework.dao.DataAccessResourceFailureException("private details"))
+                .when(addresses).list(10071L);
+        var failure = get(ADDRESSES, FIRST);
+        assertThat(failure.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(failure.getBody()).doesNotContain("private details");
     }
 
     @Test
@@ -134,7 +207,7 @@ class MemberAuthorizationTests {
         assertThat(get("/mall4cloud_user/area/list_by_pid?pid=0", null).getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(http.postForEntity("/mall4cloud_user/area/list", Map.of(), String.class).getStatusCode())
                 .isEqualTo(HttpStatus.UNAUTHORIZED);
-        assertThat(get("/mall4cloud_user/user_addr/list", null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(get(ADDRESSES, null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         assertThat(calls.get()).isZero();
     }
 

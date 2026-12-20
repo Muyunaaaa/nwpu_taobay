@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-Registration, personal profiles, regions and shipping addresses. Registration, the member's own basic profile and region queries are implemented. Shipping address management is pending. Login belongs to auth. Points interfaces need further design.
+Registration, personal profiles, regions and shipping addresses. Registration, the member's own basic profile, region queries and the member's shipping address list are implemented. Individual address lookup and writes are pending. Login belongs to auth. Points interfaces need further design.
 
 - Entry point in IDEA: `com.nwpu.taobay.user.UserApplication`.
 - Default port: 9105 (override with SERVER_PORT).
@@ -55,12 +55,20 @@ The original table spells the path `/mall4cloud_user/a/user//ma/user_detail_info
 | `GET /actuator/health`, `POST /mall4cloud_user/ua/user/register` | No login required; registration retains its validation, agreement and code checks |
 | `GET /mall4cloud_user/area/list`, `GET /mall4cloud_user/area/list_by_pid` | Public read-only lists of all areas or direct children |
 | `POST /internal/member-credentials/verify` | Existing service-secret check; never routed by the gateway |
-| `/mall4cloud_user/a/**`, `/mall4cloud_user/user_addr` and descendants | Require a verified shopper session; only the own-profile endpoint above is implemented here |
+| `/mall4cloud_user/a/**`, `/mall4cloud_user/user_addr` and descendants | Require a verified shopper session for the member's profile and shipping address list |
 | All other paths, including merchant `/m/**` and platform `/p/**` | Denied by default; shopper tokens confer no merchant/platform permissions |
 
 Missing, forged, expired, rotated or logged-out tokens return 401, as do disabled or deleted accounts. Valid shoppers accessing unauthorized paths receive 403. Auth, Redis, service-authentication configuration or member-database failures return 503 without bypassing validation. `AUTH_URL` defaults to `http://localhost:9101`. `LOGIN_SERVICE_TOKEN` reuses the existing independent auth/user login secret of at least 32 characters. Feign uses 2/3-second connect/read timeouts without retries or request-body logging. Direct user requests enforce the same rules; the gateway continues to route requests.
 
-This increment establishes ownership for shopper self data, not complete RBAC, button permissions or authorization across other services. Address handlers remain pending and must verify each address against the authenticated member ID when implemented. `MemberAuthorizationTests` uses real MySQL and an auth HTTP fixture for two-member isolation, identity-header forgery, disabled/deleted accounts, default denial and dependency failures. See [project tests](../../../tests/README.en.md) for real auth/user/gateway verification.
+This increment establishes ownership for shopper self data, not complete RBAC, button permissions or authorization across other services. `MemberAuthorizationTests` uses real MySQL and an auth HTTP fixture for two-member isolation, identity-header forgery, disabled/deleted accounts, default denial and dependency failures. See [project tests](../../../tests/README.en.md) for real auth/user/gateway verification.
+
+### Member shipping address list (#48, translation of the Chinese README)
+
+`GET /mall4cloud_user/user_addr/list` uses the verified member session above. It filters by the authenticated member ID, ignores external identity headers and rejects any query parameters with 400. It returns an array in descending numeric address ID order, or `[]` for an empty list. Responses prohibit caching. Database read failures return 503.
+
+- Each entry contains the strings `addressId`, `recipient`, `phone`, `detail`, `provinceId`, `provinceName`, `cityId`, `cityName`, `districtId`, `districtName` and the boolean `supported`.
+- [V11](src/main/resources/db/migration/V11__create_member_address.sql) creates an empty `member_address` table referencing the member and the internal key of a level-three area. The query follows parent links to return current names and six-digit area codes. Saved addresses remain visible with `supported=false` if any level is disabled or unsupported, so the member can choose a different area.
+- [Design page 46](../../../docs/网上商城系统--概要设计说明书.pdf#page=46) calls for displaying the recipient, phone and shipping address. [Requirements §3.3.9](../../../docs/网上商城系统--软件需求规格说明书.pdf#page=28) uses the shipping address ID. The HTTP method, fields and order are supplemental implementation choices.
 
 ### Region queries (translation of the Chinese README)
 
