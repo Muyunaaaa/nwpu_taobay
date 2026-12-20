@@ -130,7 +130,10 @@ class MemberAuthorizationTests {
         assertThat(http.postForEntity("/internal/member-credentials/verify",
                 Map.of("phone", "13800000071", "password", "Member123!"), String.class).getStatusCode())
                 .isEqualTo(HttpStatus.FORBIDDEN);
-        assertThat(get("/mall4cloud_user/area/list", null).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(get("/mall4cloud_user/area/list", null).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(get("/mall4cloud_user/area/list_by_pid?pid=0", null).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(http.postForEntity("/mall4cloud_user/area/list", Map.of(), String.class).getStatusCode())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
         assertThat(get("/mall4cloud_user/user_addr/list", null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         assertThat(calls.get()).isZero();
     }

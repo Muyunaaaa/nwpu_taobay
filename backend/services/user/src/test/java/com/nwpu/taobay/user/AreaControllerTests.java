@@ -1,0 +1,67 @@
+package com.nwpu.taobay.user;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nwpu.taobay.user.area.AreaController;
+import com.nwpu.taobay.user.area.AreaController.Area;
+import java.util.HashSet;
+import java.util.List;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+class AreaControllerTests {
+    private static final String BASE = "/mall4cloud_user/area/";
+    private static final ObjectMapper mapper = new ObjectMapper();
+    private static MockMvc http;
+
+    @BeforeAll
+    static void setup() throws Exception {
+        http = MockMvcBuilders.standaloneSetup(new AreaController(mapper)).build();
+    }
+
+    @Test
+    void snapshotHasUniqueSortedIdsAndEveryParentPrecedesItsChildren() throws Exception {
+        var areas = query("list");
+        assertThat(areas).hasSize(3881).extracting(Area::id).isSorted().doesNotHaveDuplicates();
+        var seen = new HashSet<>(List.of("0"));
+        for (Area area : areas) {
+            assertThat(area.name()).isNotBlank();
+            assertThat(area.id()).matches("[1-9][0-9]{5}");
+            String expected = area.id().endsWith("0000") ? "0" : area.id().endsWith("00")
+                    ? area.id().substring(0, 2) + "0000" : area.id().substring(0, 4) + "00";
+            assertThat(area.pid()).isEqualTo(expected);
+            assertThat(seen).contains(area.pid());
+            seen.add(area.id());
+        }
+    }
+
+    @Test
+    void returnsOnlyDirectChildrenIncludingMunicipalities() throws Exception {
+        assertThat(query("list_by_pid?pid=0")).hasSize(34).contains(new Area("610000", "0", "陕西省"));
+        assertThat(query("list_by_pid?pid=610000")).contains(new Area("610100", "610000", "西安市"))
+                .allMatch(area -> area.pid().equals("610000"));
+        assertThat(query("list_by_pid?pid=610100")).contains(new Area("610116", "610100", "长安区"));
+        assertThat(query("list_by_pid?pid=110000")).containsExactly(new Area("110100", "110000", "北京市"));
+        assertThat(query("list_by_pid?pid=610116")).isEmpty();
+        assertThat(query("list_by_pid?pid=999999")).isEmpty();
+    }
+
+    @Test
+    void rejectsMissingMalformedDuplicateAndUnexpectedParameters() throws Exception {
+        for (String suffix : List.of("", "?pid=", "?pid=-1", "?pid=00", "?pid=6101", "?pid=6100000",
+                "?pid=abcdef", "?pid=0&pid=0", "?pid=0&extra=1", "?parentId=0")) {
+            http.perform(get(BASE + "list_by_pid" + suffix)).andExpect(status().isBadRequest());
+        }
+        http.perform(get(BASE + "list?pid=0")).andExpect(status().isBadRequest());
+    }
+
+    private List<Area> query(String path) throws Exception {
+        var response = http.perform(get(BASE + path)).andExpect(status().isOk()).andReturn().getResponse();
+        return List.of(mapper.readValue(response.getContentAsByteArray(), Area[].class));
+    }
+}

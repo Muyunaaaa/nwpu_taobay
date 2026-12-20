@@ -4,7 +4,7 @@
 
 职责：注册、个人资料、地区和收货地址。登录由 auth 提供；积分接口待补充设计。
 
-设计接口前缀：`/mall4cloud_user`。接口表中的代表路径或路径族：ua/user/register、user_addr、area/list。已实现注册后端与本人会员基础详情接口；地址、地区等业务接口尚未实现。
+设计接口前缀为 `/mall4cloud_user`。已实现注册、本人会员基础详情和省市区查询。收货地址管理待实现。
 
 - IDEA 入口：`com.nwpu.taobay.user.UserApplication`。
 - 默认端口：9105；可通过 `SERVER_PORT` 修改。
@@ -61,7 +61,7 @@ Flyway 迁移创建会员账号表，保存会员 ID、唯一手机号、BCrypt 
 | 路径 | 当前访问规则 |
 |---|---|
 | `GET /actuator/health`，`POST /mall4cloud_user/ua/user/register` | 无需登录；注册仍执行原有格式、协议和验证码校验 |
-| `GET /mall4cloud_user/area/list`、`GET /mall4cloud_user/area/list_by_pid` | 公开路径预留，业务尚未实现，当前返回 404 |
+| `GET /mall4cloud_user/area/list`、`GET /mall4cloud_user/area/list_by_pid` | 公开只读，支持全量及按父级查询 |
 | `POST /internal/member-credentials/verify` | 服务密钥验证，保持原有规则，网关不转发 |
 | `/mall4cloud_user/a/**`、`/mall4cloud_user/user_addr` 及其子路径 | 必须验证消费者会话；本轮仅实现上述本人详情接口 |
 | 其他路径（包含商户 `/m/**`、平台 `/p/**`） | 默认拒绝；消费者令牌不授予商户或平台权限 |
@@ -69,6 +69,15 @@ Flyway 迁移创建会员账号表，保存会员 ID、唯一手机号、BCrypt 
 缺少、伪造、过期、已刷新或已退出的令牌返回 401；当前账号已禁用或删除也返回 401。有效消费者访问未授权路径返回 403。auth、Redis、服务认证配置或会员数据库故障返回 503，不能跳过校验。`AUTH_URL` 默认为 `http://localhost:9101`，`LOGIN_SERVICE_TOKEN` 复用 auth/user 已有的独立登录服务密钥（至少 32 字符），Feign 连接/读取超时为 2/3 秒，不自动重试或记录请求正文。直连 user 也执行相同规则；网关继续负责路由。
 
 这是消费者本人数据边界的增量，不替代设计中的完整 RBAC、按钮权限或其他业务服务授权。地址接口仍待实现，后续必须按已验证会员 ID 校验每条地址的归属。`MemberAuthorizationTests` 使用真实 MySQL 与 auth HTTP 测试服务验证两名会员隔离、伪造身份头、禁用/删除账号、默认拒绝和依赖故障。真实 auth/user/网关联调见 [tests](../../../tests/README.md)。
+
+### 省市区查询
+
+用户端接口 #46、#47 的参数和响应字段按以下约定实现。两个接口都返回按编码升序排列的 JSON 数组，示例元素为 `{"id":"610100","pid":"610000","name":"西安市"}`。
+
+- `GET /mall4cloud_user/area/list` 返回完整的省、市、区县扁平列表，不接受参数。
+- `GET /mall4cloud_user/area/list_by_pid?pid=0` 返回省级列表。将 `0` 换成首位非零的六位地区编码可查直属下级，叶节点或未收录的编码返回 `[]`。缺少、重复、格式错误的 `pid` 或任一接口收到额外参数均返回 400。
+
+启动时从 [本地快照](src/main/resources/areas/areas.json) 加载数据，来源为 [@vant/area-data 2.2.0](src/main/resources/areas/LICENSE.txt)。父级按原包的两位、四位编码前缀关联，省级父编码为 `0`。快照不会自动更新，升级时请同时核对来源、许可及 `AreaControllerTests` 中的条目数。仓库根目录运行 `.\backend\mvnw.cmd -f backend/pom.xml -pl services/user -Dtest=AreaControllerTests test` 可离线验证地区数据与查询行为（Maven 依赖需已缓存）。
 
 ## 接口原文对照
 
