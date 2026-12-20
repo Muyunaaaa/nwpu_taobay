@@ -4,7 +4,7 @@
 
 职责：登录、退出、刷新令牌、验证码。不负责角色授权或消费者注册。
 
-设计接口前缀：`/mall4cloud_auth`。接口表中的代表路径或路径族：ua/login、ua/login_out、ua/captcha。消费者密码登录及商家密码后滑块登录、退出和刷新令牌已实现，见下文；平台登录仍待实现。
+设计接口前缀：`/mall4cloud_auth`。接口表中的代表路径或路径族：ua/login、ua/login_out、ua/captcha。消费者密码登录及商家密码后滑块登录、退出和刷新令牌已实现，见下文；平台密码后滑块登录也已接入，见下文。
 
 - IDEA 入口：`com.nwpu.taobay.auth.AuthApplication`。
 - 默认端口：9101；可通过 `SERVER_PORT` 修改。
@@ -80,6 +80,18 @@ auth 新增 Flyway `V2__create_merchant_login_audit.sql`，仅在滑块成功且
 `POST /internal/merchant-sessions/introspect` 接收 `{"token":"<商家令牌>"}`，要求 `X-Login-Service-Token`。有效时返回 `{"active":true,"identity":{"staffId":"...","shopId":"...","credentialVersion":"..."}}`，无效时返回 `{"active":false,"identity":null}`。不接受会员令牌；非字符串 token 返回 400，密钥缺失或错误 403，依赖故障 503。该路径位于网关公开前缀之外、禁止缓存，也不向业务服务分发 Redis 凭据。
 
 配置 `MULTISHOP_URL`（默认 `http://localhost:9103`）与 auth/multishop 共享的 `LOGIN_SERVICE_TOKEN`（至少 32 字符）。本地完整登录部署须同时使用 [registration](../../../deploy/compose.registration.yaml) 与 [multishop](../../../deploy/compose.multishop.yaml) 覆盖文件，见[部署说明](../../../deploy/README.md#商家登录可选覆盖配置)。这不创建默认商家账号或管理员，也不代表完整 RBAC、员工管理或商城交易链路已经完成。
+
+### 平台密码后滑块登录
+
+依据[设计 §3.5.1（第 69 页）](../../../docs/网上商城系统--概要设计说明书.pdf#page=69)、平台接口表 §4.2.2、[需求 §3.5.8（第 94–95 页）](../../../docs/网上商城系统--软件需求规格说明书.pdf#page=94)及安全设计 §7。账号由 platform 服务保存并验证，auth 使用 Feign 调用 `/internal/platform-accounts/verify` 和 `/inspect`，不读取平台数据库。
+
+`POST /mall4cloud_auth/ua/login` 使用 `{"actorType":"PLATFORM","username":"platform_user","password":"123456"}`，用户名遵循 4–16 位数字字母下划线且非纯数字，密码仅限 6–16 个 Unicode 码点，不套商家字符规则。成功密码认证仅返回 `actorType:"PLATFORM"`、`nextAction:"SLIDER"`、一次性 `loginTicket`、`expiresIn:120`。随后 `POST /mall4cloud_auth/ua/captcha/get` 必须带 `{"actorType":"PLATFORM","loginTicket":"..."}`；`POST /mall4cloud_auth/ua/captcha/check` 必须带 `{"actorType":"PLATFORM","verificationTicket":"...","track":{...}}`。两阶段共用密码通过后 120 秒期限且各单次消费，滑块成功并实时确认版本后才签发令牌。captcha 缺省账号域仍是 MERCHANT，不能省略平台选择，也不能交叉使用商家 ticket。
+
+平台会话返回 `session:{actorType:"PLATFORM",staffId:"...",loginTime:...}`，没有 shopId；内部身份另带字符串 `credentialVersion`。访问 `/mall4cloud_auth/a/session`、刷新和退出复用原路径，平台使用独立 Redis `platform:*` 命名空间，不改变会员或商家会话。令牌有效 15 分钟、最长续期 24 小时；每次会话校验实时检查平台账号启用/版本。平台锁定计数亦独立，首次失败起 10 分钟内第五次失败冻结 15 分钟，同账号租约 15 秒，依赖错误不计次。期限、DTO、账号域字段及锁定时长是补充实现参数；PDF 要求密码后滑块但未逐项规定这些数值。
+
+`POST /internal/platform-sessions/introspect` 要求登录服务密钥和字符串 `{token}`，有效返回 `{"active":true,"identity":{"staffId":"...","credentialVersion":"..."}}`，无效返回 `{"active":false,"identity":null}`；缺失/错误密钥 403、非字符串 token 400、依赖故障 503。会员/商家令牌不能被识别为平台身份。`ROLE_PLATFORM` 只标识身份，不自动授予目录或商品写权限。账号禁用、删除或任意账号保存导致版本变化后，旧 ticket/session 即无法通过当前校验。
+
+配置 `PLATFORM_URL`（默认 `http://localhost:9112`），由 auth 与 platform 共享至少 32 字符 `LOGIN_SERVICE_TOKEN`。复用真实 Tianai 滑块与 Redis 缓存；没有平台滑块绕过开关。auth Flyway V3 新增平台登录审计，滑块成功后在事务内记录平台员工、版本、连接 IP、设备和时间并再次检查 deadline，提交审计后才签发 Redis 令牌；审计失败不签发。Redis 随后失败仍会保留已提交审计，跨库没有事务。平台账号持久化和可信初始配置见 [platform](../platform/README.md#平台员工账号基础platform-db)。本段不宣称公开平台员工 CRUD、平台 RBAC HTTP 管理或前端已完成。
 
 ## 接口原文对照
 

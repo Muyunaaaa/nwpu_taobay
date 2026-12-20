@@ -28,6 +28,7 @@ spring.cloud.openfeign.client.config.default:
   readTimeout: 3000
   loggerLevel: none
 login:
+  platform-url: ${PLATFORM_URL:http://localhost:9112}
   multishop-url: ${MULTISHOP_URL:http://localhost:9103}
   user-url: ${USER_URL:http://localhost:9105}
   service-token: ${LOGIN_SERVICE_TOKEN:}

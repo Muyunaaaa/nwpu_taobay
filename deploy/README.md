@@ -87,4 +87,22 @@ docker compose @composeArgs ps
 
 已有 MySQL 数据卷须显式执行上述 multishop 初始化；已有数据库密码不会被脚本改写。直启 auth 时配置 `MULTISHOP_URL`（默认 `http://localhost:9103`）、Redis、auth 数据库及共享 `LOGIN_SERVICE_TOKEN`，其余注册配置沿用前文。服务健康只证明依赖启动，不证明登录流程验收完成。
 
-滑块由 Tianai Captcha 1.5.6 生成与验证，缓存放在 Redis，支持跨 auth 节点。可用 `MERCHANT_CAPTCHA_BACKGROUND_RESOURCES`（`merchant.captcha.background-resources`）指定逗号分隔的 `classpath:` / `file:` 背景资源，默认使用依赖内置素材；自定义文件须挂载到 auth 容器可读路径。两阶段 ticket 共用密码通过后 120 秒总期限，失败需重新密码认证，无生产跳过滑块开关。商家身份不自动授予按钮权限，完整 RBAC、外部员工管理、店铺启用状态模型及商品写接口仍待接入。
+滑块由 Tianai Captcha 1.5.6 生成与验证，缓存放在 Redis，支持跨 auth 节点。可用 `MERCHANT_CAPTCHA_BACKGROUND_RESOURCES`（`merchant.captcha.background-resources`）指定逗号分隔的 `classpath:` / `file:` 背景资源，默认使用依赖内置素材；自定义文件须挂载到 auth 容器可读路径。两阶段 ticket 共用密码通过后 120 秒总期限，失败需重新密码认证，无生产跳过滑块开关。商家身份不自动授予按钮权限，已实现的商家权限与部署见 [RBAC 服务说明](../backend/services/rbac/README.md#商家权限基础已实现)；外部员工管理、店铺启用状态模型及商品写接口仍待接入。
+
+## 平台身份基础（可选覆盖配置）
+
+[compose.platform.yaml](compose.platform.yaml) 放在 `compose.yaml` → `compose.registration.yaml` → `compose.multishop.yaml` → `compose.rbac.yaml` 之后。先完成这些依赖的数据库和 Leaf 初始化；尚未启用 RBAC 时，须先按 [RBAC 服务说明](../backend/services/rbac/README.md#商家权限基础已实现)配置独立的 `RBAC_DB_PASSWORD` 并初始化已有卷。然后在本地 `deploy/.env` 增加独立的 `PLATFORM_DB_PASSWORD`，至少 24 位字母和数字，不复用其他数据库密码。平台使用 `platform-db` 配置、独立 `taobay_platform` 数据库及 `platform_app` 账号，与 auth/RBAC 共用至少 32 字符的 `LOGIN_SERVICE_TOKEN`。覆盖文件给 auth 配置 `PLATFORM_URL=http://platform:9112`，并等待 platform 健康后启动 auth。
+
+```powershell
+.\backend\mvnw.cmd -f backend/pom.xml package
+$platformArgs = @('--env-file', 'deploy/.env', '-f', 'deploy/compose.yaml', '-f', 'deploy/compose.registration.yaml', '-f', 'deploy/compose.multishop.yaml', '-f', 'deploy/compose.rbac.yaml', '-f', 'deploy/compose.platform.yaml')
+docker compose @platformArgs config --quiet
+docker compose @platformArgs up -d --wait mysql
+docker compose @platformArgs exec -T mysql bash /docker-entrypoint-initdb.d/07-create-platform.sh
+docker compose @platformArgs up -d --build platform auth rbac
+docker compose @platformArgs ps
+```
+
+已有 MySQL 数据卷必须显式运行初始化脚本；新卷会按文件顺序执行。脚本保留既有数据库账号密码，不删除或重建共享数据卷。Flyway 创建平台员工、账号及审计表；不会生成默认平台员工、账号、密码、角色或授权。初始配置须由受信流程完成操作员认证、精确授权、Leaf 业务 ID 分配及员工存在性校验，不能仅传入 operatorId 视为授权。详见 [platform](../backend/services/platform/README.md#平台员工账号基础platform-db)、[auth](../backend/services/auth/README.md#平台密码后滑块登录) 与 [RBAC](../backend/services/rbac/README.md#平台权限基础内部校验与可信-java-配置)。平台公开员工 CRUD、共享管理路由分流及完整平台目录 HTTP 管理仍待接入。健康检查不证明登录和授权业务验收完成。
+
+平台覆盖文件配置 platform 的 `RBAC_URL=http://rbac:9102`，以及 rbac/auth 的 `PLATFORM_URL=http://platform:9112`；platform、auth、rbac 共用登录服务密钥。platform Flyway V2 增加删除 outbox，RBAC Flyway V3 增加员工墓碑。清理 worker 默认启用，首次及每轮间隔 10000 ms、每批最多 50 条（`platform.staff-cleanup-scheduling-enabled`、`platform.staff-cleanup-delay-ms`；对应环境变量 `PLATFORM_STAFF_CLEANUP_SCHEDULING_ENABLED`、`PLATFORM_STAFF_CLEANUP_DELAY_MS`）。关闭调度会将待办保留在库中。避免循环 `depends_on`，RBAC 暂不可用由持久化异步重试衔接；账号删除先提交，远程权限清理后完成，仅严格 `cleaned:true` 才移除待办。需保持两服务可达且调度启用以最终完成。清理只删除员工角色关联，不删除角色，也不代表公开员工 CRUD 完成；以上属于补充部署与可靠性契约。

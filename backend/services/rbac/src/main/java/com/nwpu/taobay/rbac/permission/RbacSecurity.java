@@ -20,7 +20,9 @@ class RbacSecurity {
                                         .requestMatchers(
                                                 "/actuator/health",
                                                 "/mall4cloud_rbac/**",
-                                                "/internal/merchant-permissions/check")
+                                                "/internal/merchant-permissions/check",
+                                                "/internal/platform-permissions/check",
+                                                "/internal/platform-staff/cleanup")
                                         .permitAll()
                                         .anyRequest()
                                         .denyAll())

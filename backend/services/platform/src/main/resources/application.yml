@@ -8,3 +8,26 @@ management:
     web:
       exposure:
         include: health
+platform:
+  rbac-url: ${RBAC_URL:http://localhost:9102}
+login:
+  service-token: ${LOGIN_SERVICE_TOKEN:}
+---
+spring:
+  config:
+    activate:
+      on-profile: "!platform-db"
+  autoconfigure:
+    exclude: org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+---
+spring:
+  config:
+    activate:
+      on-profile: platform-db
+  datasource:
+    url: ${PLATFORM_DB_URL:jdbc:mysql://localhost:3307/taobay_platform}
+    username: ${PLATFORM_DB_USERNAME:platform_app}
+    password: ${PLATFORM_DB_PASSWORD}
+  sql:
+    init:
+      mode: never
