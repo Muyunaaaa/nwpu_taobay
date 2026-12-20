@@ -24,7 +24,7 @@ class AreaControllerTests {
     @Test
     void seedHasUniqueSortedCodesAndCompletePaths() throws Exception {
         var areas = query("list");
-        assertThat(areas).hasSize(3445).extracting(Area::id).isSorted().doesNotHaveDuplicates();
+        assertThat(areas).hasSize(3447).extracting(Area::id).isSorted().doesNotHaveDuplicates();
         var parents = areas.stream().map(Area::pid).collect(java.util.stream.Collectors.toSet());
         for (Area area : areas) {
             assertThat(area.name()).isNotBlank();
@@ -97,6 +97,18 @@ class AreaControllerTests {
                 new Area("620297", "620200", "钢城街道", true, null));
         assertThat(query("list_by_pid?pid=620200")).containsExactlyElementsOf(expected);
         assertThat(query("list")).filteredOn(a -> a.pid().equals("620200")).containsExactlyElementsOf(expected);
+    }
+
+    @Test
+    void cenlingAndCaohuAppearUnderTheirRespectiveXinjiangParents() throws Exception {
+        var all = query("list");
+        for (Area area : List.of(
+                new Area("653132", "653100", "岑岭县", true, null),
+                new Area("659013", "659000", "草湖市", true, null))) {
+            assertThat(all).containsOnlyOnce(area);
+            assertThat(query("list_by_pid?pid=" + area.pid())).containsOnlyOnce(area);
+            assertThat(query("list_by_pid?pid=" + area.id())).isEmpty();
+        }
     }
 
     @Test

@@ -87,9 +87,11 @@ Flyway [V3](src/main/resources/db/migration/V3__create_area.sql) 创建 MySQL �
 
 [V7](src/main/resources/db/migration/V7__deduplicate_zones_and_update_jiayuguan.sql) 停用秦皇岛、长春、苏州、合肥、威海、郑州的 9 个重复园区别名，保留对应的完整名称或行政区。按[嘉峪关市镇街名录](https://www.jyg.gov.cn/zfxxgk/bmjdxzptlj/index.html)保留三镇，停用三个旧区和“市辖区”占位项，为雄关街道、钢城街道分配商城编码 `620296`、`620297`。
 
-[V8](src/main/resources/db/migration/V8__retire_duplicate_zone_aliases.sql) 停用廊坊、淮安、扬州、宿州、济南、烟台、济宁、周口的 8 个重复简称，沿用 `411671` 显示[周口临港开发区](https://zklgkfq.zhoukou.gov.cn/)。默认可见 3,445 条，含暂不支持的台湾省。
+[V8](src/main/resources/db/migration/V8__retire_duplicate_zone_aliases.sql) 停用廊坊、淮安、扬州、宿州、济南、烟台、济宁、周口的 8 个重复简称，沿用 `411671` 显示[周口临港开发区](https://zklgkfq.zhoukou.gov.cn/)。
 
 [V9](src/main/resources/db/migration/V9__require_visible_area_names.sql) 名称至少要包含一个不属于空白、控制符或格式符的字符。升级时，纯空白或仅含上述字符的记录保留原主键和编码，名称改为 `待核实-地区编码`。所有以 `待核实-` 开头的记录都会停用，连同下级一起隐藏。核实并改正名称后才能恢复可见。
+
+[V10](src/main/resources/db/migration/V10__add_cenling_and_caohu.sql) 根据新疆维吾尔自治区政府 2026 年公告，在喀什地区下新增[岑岭县](https://www.xinjiang.gov.cn/xinjiang/tzgg/202603/285e5d25b8ad4eae8df6b0f0efe847f6.shtml)（653132），在自治区直辖县级行政区划下新增[草湖市](https://www.xinjiang.gov.cn/xinjiang/tzgg/202604/3691350b13064945947d8f78933ccb3e.shtml)（659013）。默认可见 3,447 条，含暂不支持的台湾省。
 
 - 内部主键 `id` 和父键 `parent_id` 负责关联。对外的 `id` 使用 `area_code`，`pid` 使用父级的 `area_code`，省级父键在库中为 NULL。父级必须比子级高一级。
 - 通过新版本迁移或受控数据库事务维护数据。先写父级再写子级，核对编码和同级名称后提交。保留旧主键与编码，停用时设 `status='DISABLED'`。暂不支持时设 `UNSUPPORTED`，该项可见且带提示。两种状态都隐藏整棵下级目录。恢复 `ACTIVE` 前应先核实并补齐下级数据。
