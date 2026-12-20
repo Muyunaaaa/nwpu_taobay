@@ -74,6 +74,10 @@ Podman 增加 `--engine podman`；自定义端口用 `--auth-url`、`--gateway-u
 
 准备 Docker 兼容运行时后，执行 `sh backend/mvnw -f backend/pom.xml -pl services/product -am test`（Windows 使用 `backend\mvnw.cmd`）。`ProductDeletionTests` 使用隔离 MySQL 与上游 fixture 检查商家/平台精确权限与身份分域、先鉴权再严格解析（含表单/流式正文及无效媒体类型）、跨店归属、平台删除无归属旧商品、已归属旧商品删除、多 SKU/属性引用清理及审计、重复删除 404、真实外键冲突和审计失败的整体回滚、等待目录/店铺锁后重新读取 SKU，以及购物车快照与 ADD 记录保留和失效报价。`ProductDeletionAvailabilityTests` 检查数据库/事务故障统一 503、不泄露连接细节并保留不缓存响应。测试不向共享开发库写入样例数据；运行结果记录在 PR/CI，提交前仍须执行完整后端 `verify`。这些检查不代表上下架审批、搜索、前端或订单支付已验收。
 
+## 商品上下架与违规审核验证
+
+准备 Docker 兼容运行时后，执行 `sh backend/mvnw -f backend/pom.xml -pl services/product -am test`（Windows 使用 `backend\\mvnw.cmd`）。`ProductLifecycleTests` 使用隔离 MySQL 与上游 fixture 检查普通上下架、平台违规下架、原因私有、禁止绕过审批、申请/批准/拒绝/保存后再申请、同一决定重试与旧申请冲突、待审完整/快捷编辑使申请过期、分类/祖先/品牌/属性与 SKU 校验、分类级联保留审核元数据及不自动恢复、旧数据归属边界、公开详情/购物车状态、精确双域权限及严格原始请求处理、真实审计约束失败回滚、锁等待后重读版本与申请，以及无新增 Leaf 调用。`ProductLifecycleMigrationTests` 检查 V12→V13 旧数据默认值及数据库审核约束；`ProductLifecycleAvailabilityTests` 检查数据库/事务故障 503、不泄露连接细节及不缓存响应。测试使用专用数据，不写共享开发库；执行结果记录在 PR/CI。提交前仍执行完整后端 `verify`；不代表搜索、聚合价格、前端或订单支付已验收。
+
 ## 会员购物车验证
 
 准备 Docker 兼容运行时后，执行 `sh backend/mvnw -f backend/pom.xml -pl services/product -am test`（Windows 使用 `backend\mvnw.cmd`）。`ProductMemberAccessTests`、`ProductMemberAuthorizationContractTests` 使用隔离 fixture 检查既有本人资料接口契约、会员身份域/账号状态边界与依赖错误处理。`ProductCartMigrationTests` 检查 V12 持久化及商品删除后保留快照的迁移边界。`MemberShoppingCartTests` 覆盖购物车领域行为，包括持久化合并、数量/选中修改、归属安全的批量操作、ADD 重放、SKU 删除后的失效快照、旧元价格精确转换及选中原价汇总。`MemberShoppingCartAvailabilityTests` 检查数据库及事务基础设施故障统一返回 503，且不泄露连接细节。使用隔离数据库和依赖，不替代完整订单/支付验收；执行结果记录在 PR/CI。
