@@ -13,7 +13,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.StatementCallback;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,7 +21,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -89,6 +88,27 @@ class AreaDirectoryTests {
     }
 
     @Test
+    void blockedMysqlRefreshTimesOutAndRetriesAfterBackoff() throws Exception {
+        var clock = new AtomicLong();
+        var directory = new AreaDirectory(jdbc, Duration.ofMinutes(1), clock::get);
+        var executor = Executors.newSingleThreadExecutor();
+        try (var lock = jdbc.getDataSource().getConnection(); var statement = lock.createStatement()) {
+            statement.execute("LOCK TABLES area WRITE");
+            try {
+                var blocked = executor.submit(directory::current);
+                assertThatThrownBy(() -> blocked.get(10, TimeUnit.SECONDS)).hasCauseInstanceOf(DataAccessException.class);
+            } finally {
+                statement.execute("UNLOCK TABLES");
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+        assertThatThrownBy(directory::current).isInstanceOf(DataAccessException.class);
+        clock.addAndGet(TimeUnit.SECONDS.toNanos(5));
+        assertThat(directory.current().children().get("0")).hasSize(34);
+    }
+
+    @Test
     void concurrentRequestsShareOneFailedRefreshAndRecoverAfterBackoff() throws Exception {
         var database = mock(JdbcTemplate.class);
         var clock = new AtomicLong();
@@ -96,7 +116,7 @@ class AreaDirectoryTests {
         var release = new CountDownLatch(1);
         var failure = new DataAccessResourceFailureException("offline");
         var area = new AreaDirectory.Area("610000", "0", "陕西省", true, null);
-        when(database.query(anyString(), ArgumentMatchers.<RowMapper<AreaDirectory.Area>>any()))
+        when(database.execute(ArgumentMatchers.<StatementCallback<List<AreaDirectory.Area>>>any()))
                 .thenReturn(List.of(area))
                 .thenAnswer(invocation -> {
                     started.countDown();
@@ -118,10 +138,10 @@ class AreaDirectoryTests {
             assertThatThrownBy(() -> pending.get(5, TimeUnit.SECONDS)).hasCause(failure);
             clock.addAndGet(TimeUnit.SECONDS.toNanos(5) - 1);
             assertThatThrownBy(directory::current).isSameAs(failure);
-            verify(database, times(2)).query(anyString(), ArgumentMatchers.<RowMapper<AreaDirectory.Area>>any());
+            verify(database, times(2)).execute(ArgumentMatchers.<StatementCallback<List<AreaDirectory.Area>>>any());
             clock.incrementAndGet();
             assertThat(directory.current().areas()).isEmpty();
-            verify(database, times(3)).query(anyString(), ArgumentMatchers.<RowMapper<AreaDirectory.Area>>any());
+            verify(database, times(3)).execute(ArgumentMatchers.<StatementCallback<List<AreaDirectory.Area>>>any());
         } finally {
             release.countDown();
             executor.shutdownNow();

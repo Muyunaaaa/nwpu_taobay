@@ -1,7 +1,10 @@
 package com.nwpu.taobay.user.area;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -16,6 +19,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.StatementCallback;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -35,10 +39,12 @@ public class AreaDirectory {
              ORDER BY a.area_code
             """;
 
+    private static final long RETRY_DELAY = Duration.ofSeconds(5).toNanos();
+    private static final int QUERY_TIMEOUT_SECONDS = 2;
+    private static final int NETWORK_TIMEOUT_MS = 4000;
     private final JdbcTemplate jdbc;
     private final long ttl;
     private final LongSupplier nanoTime;
-    private static final long RETRY_DELAY = Duration.ofSeconds(5).toNanos();
     private FutureTask<Snapshot> refresh;
     private volatile long expiresAt;
 
@@ -81,11 +87,7 @@ public class AreaDirectory {
 
     private Snapshot load() {
         try {
-            var areas = jdbc.query(SELECT_VISIBLE, (row, index) -> {
-                boolean supported = "ACTIVE".equals(row.getString("status"));
-                return new Area(row.getString("area_code"), row.getString("pid"), row.getString("name"),
-                        supported, supported ? null : "暂不支持");
-            });
+            var areas = jdbc.execute((StatementCallback<List<Area>>) AreaDirectory::readAreas);
             var snapshot = new Snapshot(List.copyOf(areas),
                     areas.stream().collect(Collectors.groupingBy(Area::pid, Collectors.toUnmodifiableList())),
                     areas.stream().filter(a -> !a.supported()).map(Area::id).collect(Collectors.toUnmodifiableSet()));
@@ -94,6 +96,28 @@ public class AreaDirectory {
         } catch (DataAccessException failure) {
             expiresAt = nanoTime.getAsLong() + RETRY_DELAY;
             throw failure;
+        }
+    }
+
+    private static List<Area> readAreas(Statement statement) throws SQLException {
+        // The refresh owner runs synchronously. Bound its reads even if query cancellation fails.
+        var connection = statement.getConnection();
+        int previous = connection.getNetworkTimeout();
+        int timeout = previous > 0 ? Math.min(previous, NETWORK_TIMEOUT_MS) : NETWORK_TIMEOUT_MS;
+        connection.setNetworkTimeout(Runnable::run, timeout);
+        try {
+            statement.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
+            var areas = new ArrayList<Area>();
+            try (var row = statement.executeQuery(SELECT_VISIBLE)) {
+                while (row.next()) {
+                    boolean supported = "ACTIVE".equals(row.getString("status"));
+                    areas.add(new Area(row.getString("area_code"), row.getString("pid"), row.getString("name"),
+                            supported, supported ? null : "暂不支持"));
+                }
+            }
+            return areas;
+        } finally {
+            if (!connection.isClosed()) connection.setNetworkTimeout(Runnable::run, previous);
         }
     }
 
