@@ -1,13 +1,19 @@
 package com.nwpu.taobay.user.area;
 
 import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -15,7 +21,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -67,6 +76,55 @@ class AreaDirectoryTests {
             assertThatThrownBy(() -> jdbc.update(
                     "INSERT INTO area (id, parent_id, area_code, name, area_level, status) VALUES " + values))
                     .isInstanceOf(DataAccessException.class);
+        }
+    }
+
+    @Test
+    void rejectsPaddedStatusesIncludingUpdatesToExistingParents() {
+        for (String status : List.of("ACTIVE ", "UNSUPPORTED  ", "DISABLED ")) {
+            assertThatThrownBy(() -> jdbc.update("UPDATE area SET status = ? WHERE area_code = '610000'", status))
+                    .isInstanceOf(DataAccessException.class)
+                    .hasMessageContaining("ck_area_status_no_padding");
+        }
+    }
+
+    @Test
+    void concurrentRequestsShareOneFailedRefreshAndRecoverAfterBackoff() throws Exception {
+        var database = mock(JdbcTemplate.class);
+        var clock = new AtomicLong();
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var failure = new DataAccessResourceFailureException("offline");
+        var area = new AreaDirectory.Area("610000", "0", "陕西省", true, null);
+        when(database.query(anyString(), ArgumentMatchers.<RowMapper<AreaDirectory.Area>>any()))
+                .thenReturn(List.of(area))
+                .thenAnswer(invocation -> {
+                    started.countDown();
+                    if (!release.await(10, TimeUnit.SECONDS)) throw new AssertionError("Refresh never released");
+                    throw failure;
+                })
+                .thenReturn(List.of());
+        var directory = new AreaDirectory(database, Duration.ofSeconds(1), clock::get);
+        assertThat(directory.current().areas()).containsExactly(area);
+        clock.set(TimeUnit.SECONDS.toNanos(1));
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            var pending = executor.submit(directory::current);
+            assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThatThrownBy(directory::current).isInstanceOf(DataAccessResourceFailureException.class)
+                    .hasCauseInstanceOf(java.util.concurrent.TimeoutException.class);
+            clock.addAndGet(TimeUnit.SECONDS.toNanos(30));
+            release.countDown();
+            assertThatThrownBy(() -> pending.get(5, TimeUnit.SECONDS)).hasCause(failure);
+            clock.addAndGet(TimeUnit.SECONDS.toNanos(5) - 1);
+            assertThatThrownBy(directory::current).isSameAs(failure);
+            verify(database, times(2)).query(anyString(), ArgumentMatchers.<RowMapper<AreaDirectory.Area>>any());
+            clock.incrementAndGet();
+            assertThat(directory.current().areas()).isEmpty();
+            verify(database, times(3)).query(anyString(), ArgumentMatchers.<RowMapper<AreaDirectory.Area>>any());
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
         }
     }
 

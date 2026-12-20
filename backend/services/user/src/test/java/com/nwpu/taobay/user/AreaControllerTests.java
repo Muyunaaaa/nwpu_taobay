@@ -24,7 +24,7 @@ class AreaControllerTests {
     @Test
     void seedHasUniqueSortedCodesAndCompletePaths() throws Exception {
         var areas = query("list");
-        assertThat(areas).hasSize(3468).extracting(Area::id).isSorted().doesNotHaveDuplicates();
+        assertThat(areas).hasSize(3464).extracting(Area::id).isSorted().doesNotHaveDuplicates();
         var parents = areas.stream().map(Area::pid).collect(java.util.stream.Collectors.toSet());
         for (Area area : areas) {
             assertThat(area.name()).isNotBlank();
@@ -33,6 +33,23 @@ class AreaControllerTests {
                     ? area.id().substring(0, 2) + "0000" : area.id().substring(0, 4) + "00";
             assertThat(area.pid()).isEqualTo(expected);
             if (area.supported() && area.id().endsWith("00")) assertThat(parents).contains(area.id());
+        }
+    }
+
+    @Test
+    void bothListsReflectMergedDistrictsAndRenamedZhongshanStreets() throws Exception {
+        var all = query("list");
+        assertThat(all).extracting(Area::id).doesNotContain("320611", "350402", "370634", "442015");
+        for (Area area : List.of(
+                new Area("320613", "320600", "崇川区", true, null),
+                new Area("350404", "350400", "三元区", true, null),
+                new Area("370614", "370600", "蓬莱区", true, null),
+                new Area("442006", "442000", "小榄镇", true, null),
+                new Area("442017", "442000", "民众街道", true, null),
+                new Area("442025", "442000", "南朗街道", true, null))) {
+            assertThat(all).contains(area);
+            assertThat(query("list_by_pid?pid=" + area.pid()))
+                    .containsExactlyElementsOf(all.stream().filter(a -> area.pid().equals(a.pid())).toList());
         }
     }
 

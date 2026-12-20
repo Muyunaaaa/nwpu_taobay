@@ -5,10 +5,16 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.LongSupplier;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -32,8 +38,9 @@ public class AreaDirectory {
     private final JdbcTemplate jdbc;
     private final long ttl;
     private final LongSupplier nanoTime;
-    private Snapshot snapshot;
-    private long loadedAt;
+    private static final long RETRY_DELAY = Duration.ofSeconds(5).toNanos();
+    private FutureTask<Snapshot> refresh;
+    private volatile long expiresAt;
 
     @Autowired
     AreaDirectory(JdbcTemplate jdbc, @Value("${area.cache-ttl:PT5M}") Duration lifetime) {
@@ -47,20 +54,47 @@ public class AreaDirectory {
         this.nanoTime = nanoTime;
     }
 
-    // Both endpoints share one immutable generation. Only one request reloads an expired snapshot.
-    synchronized Snapshot current() {
-        if (snapshot == null || nanoTime.getAsLong() - loadedAt >= ttl) {
+    // Only select the shared task under lock. FutureTask runs the query once, outside the lock.
+    private synchronized FutureTask<Snapshot> currentTask() {
+        if (refresh == null || (refresh.isDone() && nanoTime.getAsLong() - expiresAt >= 0)) {
+            refresh = new FutureTask<>(this::load);
+        }
+        return refresh;
+    }
+
+    Snapshot current() {
+        var task = currentTask();
+        task.run();
+        try {
+            return task.get(1, TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
+            throw new DataAccessResourceFailureException("Area refresh still in progress", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new DataAccessResourceFailureException("Interrupted waiting for area refresh", e);
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException failure) throw failure;
+            if (e.getCause() instanceof Error error) throw error;
+            throw new IllegalStateException(e.getCause());
+        }
+    }
+
+    private Snapshot load() {
+        try {
             var areas = jdbc.query(SELECT_VISIBLE, (row, index) -> {
                 boolean supported = "ACTIVE".equals(row.getString("status"));
                 return new Area(row.getString("area_code"), row.getString("pid"), row.getString("name"),
                         supported, supported ? null : "暂不支持");
             });
-            snapshot = new Snapshot(List.copyOf(areas),
+            var snapshot = new Snapshot(List.copyOf(areas),
                     areas.stream().collect(Collectors.groupingBy(Area::pid, Collectors.toUnmodifiableList())),
                     areas.stream().filter(a -> !a.supported()).map(Area::id).collect(Collectors.toUnmodifiableSet()));
-            loadedAt = nanoTime.getAsLong();
+            expiresAt = nanoTime.getAsLong() + ttl;
+            return snapshot;
+        } catch (DataAccessException failure) {
+            expiresAt = nanoTime.getAsLong() + RETRY_DELAY;
+            throw failure;
         }
-        return snapshot;
     }
 
     record Snapshot(List<Area> areas, Map<String, List<Area>> children, Set<String> unsupported) {

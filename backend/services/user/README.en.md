@@ -75,9 +75,12 @@ Shopper endpoints #46 and #47 accept anonymous GET requests. Successful response
 
 Flyway [V3](src/main/resources/db/migration/V3__create_area.sql) creates the MySQL `area` table. [V4](src/main/resources/db/migration/V4__seed_area.sql) seeds 3,468 rows from [@vant/area-data 2.2.0](src/main/resources/areas/LICENSE.txt), excluding descendants of Taiwan. This shipping address dataset has no live connection to official administrative registries.
 
+[V5](src/main/resources/db/migration/V5__enforce_exact_area_status.sql) removes and rejects trailing spaces in status values. Based on the [2023 Ministry of Civil Affairs codes](https://www.mca.gov.cn/mzsj/xzqh/2023/202301xzqh.html) and [Zhongshan township directory](https://www.zs.gov.cn/links/zjjg.html), [V6](src/main/resources/db/migration/V6__update_shipping_areas.sql) disables Gangzha, Meilie, Changdao and Dongsheng and renames Minzhong and Nanlang to subdistricts. Zhongshan retains the storefront's six-digit IDs. The default list has 3,464 visible rows, including the unsupported Taiwan entry.
+
 - Internal keys `id` and `parent_id` define relationships. Public `id` is the `area_code`, and `pid` is the parent's `area_code`. Provincial rows have a NULL parent. Parents must be exactly one level above their children.
 - Apply changes in a new migration or controlled database transaction. Insert parents first and check codes and sibling names before committing. Preserve old keys and codes. Use `DISABLED` to hide a row or `UNSUPPORTED` to keep it visible with a message. Both hide all descendants. Verify and complete the child data before restoring `ACTIVE`.
-- Each instance loads both lists into one local cache on first access. The next query after five minutes refreshes the cache by default. Set `AREA_CACHE_TTL` to an ISO 8601 duration such as `PT1M`, or `PT0S` to query every time. Failed refreshes never serve expired data.
+- Both endpoints share a local cache per instance. The first request and the next request after expiry read MySQL. The default lifetime is five minutes. Set `AREA_CACHE_TTL` to an ISO 8601 duration such as `PT1M`, or `PT0S` to disable caching successful results.
+- One request refreshes the cache while others wait up to one second. Wait timeouts and database failures return 503 without serving expired data. After a database failure, requests return 503 immediately for five seconds. The next request then retries.
 
 With Docker running, use `.\backend\mvnw.cmd -f backend/pom.xml -pl services/user -am verify` from the repository root to check migrations, queries, status and caching against isolated MySQL 8.4.
 

@@ -83,9 +83,12 @@ Flyway 迁移创建会员账号表，保存会员 ID、唯一手机号、BCrypt 
 
 Flyway [V3](src/main/resources/db/migration/V3__create_area.sql) 创建 MySQL 表 `area`，[V4](src/main/resources/db/migration/V4__seed_area.sql) 导入 3,468 条初始数据，来自 [@vant/area-data 2.2.0](src/main/resources/areas/LICENSE.txt)，已排除台湾省下级记录。这是收货地址选择数据，未与官方区划实时同步。
 
+[V5](src/main/resources/db/migration/V5__enforce_exact_area_status.sql) 清理并禁止状态值末尾的空格。[V6](src/main/resources/db/migration/V6__update_shipping_areas.sql) 对照[民政部 2023 年区划代码](https://www.mca.gov.cn/mzsj/xzqh/2023/202301xzqh.html)和[中山市镇街名录](https://www.zs.gov.cn/links/zjjg.html)，停用港闸区、梅列区、长岛县、东升镇，更新民众街道、南朗街道的名称。中山镇街沿用商城六位编码。默认可见 3,464 条，含暂不支持的台湾省。
+
 - 内部主键 `id` 和父键 `parent_id` 负责关联。对外的 `id` 使用 `area_code`，`pid` 使用父级的 `area_code`，省级父键在库中为 NULL。父级必须比子级高一级。
 - 通过新版本迁移或受控数据库事务维护数据。先写父级再写子级，核对编码和同级名称后提交。保留旧主键与编码，停用时设 `status='DISABLED'`。暂不支持时设 `UNSUPPORTED`，该项可见且带提示。两种状态都隐藏整棵下级目录。恢复 `ACTIVE` 前应先核实并补齐下级数据。
-- 各实例首次查询时读取数据库，两个接口共享本地缓存。默认 5 分钟后由下一次查询刷新。环境变量 `AREA_CACHE_TTL` 支持 ISO 8601 时长，如 `PT1M`，`PT0S` 表示每次读取数据库。刷新失败不会继续提供过期数据。
+- 各实例的两个接口共享本地缓存。首次查询及默认 5 分钟过期后的下一次查询读取 MySQL。环境变量 `AREA_CACHE_TTL` 支持 ISO 8601 时长，如 `PT1M`，`PT0S` 表示不缓存成功结果。
+- 同一实例只执行一次并发刷新，其他请求最多等待 1 秒。等待超时或数据库访问失败时返回 503，不提供过期数据。数据库访问失败后 5 秒内直接返回 503，之后由下一次请求重试。
 
 启动 Docker 后，从仓库根目录运行 `.\backend\mvnw.cmd -f backend/pom.xml -pl services/user -am verify`，使用隔离的 MySQL 8.4 验证迁移、查询、状态和缓存。
 
