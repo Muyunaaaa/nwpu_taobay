@@ -57,3 +57,7 @@ python3 tests/integration/merchant/merchant-login.py \
 ```
 
 Add `--engine podman` for Podman; use `--auth-url` and `--gateway-url` for custom ports, and `--redis-port` for the Redis port inside its container. CI generates a dedicated project, volumes and temporary passwords, runs this acceptance check, and removes its dedicated volumes afterwards. No SMS provider is needed, and no SMS or payment request is sent.
+
+## Platform product catalog checks
+
+With a Docker-compatible runtime available, run `sh backend/mvnw -f backend/pom.xml -pl services/product -am test` from the repository root (Windows: `backend\mvnw.cmd`). `PlatformProductAttributeTests`, `ProductBrandTests` and `ProductPlatformCategoryTests` exercise database validation, global category references, three-level limits, cross-shop unpublishing and transactional audits. `ProductPlatformAccessTests` and `ProductPlatformCatalogHttpTests` check independent platform authorization, explicit realm selection and HTTP contracts with isolated upstream fixtures. These fixtures are not real platform→RBAC→auth acceptance. Verification results are recorded in the corresponding PR and CI.
