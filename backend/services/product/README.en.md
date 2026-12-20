@@ -6,7 +6,7 @@ Product details, SPUs, SKUs, categories, brands, attributes, stock reservations,
 
 - Entry point in IDEA: `com.nwpu.taobay.product.ProductApplication`.
 - Default port: 9114 (override with SERVER_PORT).
-- Implemented: health checks, product detail queries, merchant categories/sales attributes and platform catalog management, merchant product entry/editing and member cart foundations.
+- Implemented: health checks, product detail queries, merchant categories/sales attributes and platform catalog management, merchant product entry/editing, quick editing and member cart foundations.
 - Build from backend: `.\mvnw.cmd -pl services/product -am package`.
 - [Service ownership and pending contracts](../../../docs/service-map.en.md).
 
@@ -205,7 +205,19 @@ Flyway V10 adds selling points, brand/sort, total stock, attribute snapshots/ref
 
 [09-init-product-publication-leaf.sh](../../../scripts/mysql/init/09-init-product-publication-leaf.sh), enabled by `PRODUCT_CATALOG_ENABLED=true`, initializes `product_spu`/`product_sku` from existing maximum ID+1, minimum 6000000/7000000 and step 1000, preserving higher watermarks. Existing installations must stop all product writers and Leaf, initialize 06→08→09, and restart without retaining Leaf's cached segments. No sample products or grants are created.
 
-SPU aggregate minimum prices, search management pagination, separate quick edits, violation review/re-listing applications, deletion/standalone publication-state endpoints, frontend and image uploads remain outside this increment. Management lists still belong to `/mall4cloud_search/m/search/page`; no `/spu/page` is added. See [test instructions](../../../tests/README.en.md).
+SPU aggregate minimum prices, search management pagination, violation review/re-listing applications, deletion/standalone publication-state endpoints, frontend and image uploads remain outside this increment. Management lists still belong to `/mall4cloud_search/m/search/page`; no `/spu/page` is added. See [test instructions](../../../tests/README.en.md).
+
+## Merchant product quick editing (product-db)
+
+Based on [requirements §3.4.5 (page 61)](../../../docs/网上商城系统--软件需求规格说明书.pdf#page=61), [design §3.4.6 (page 63)](../../../docs/网上商城系统--概要设计说明书.pdf#page=63) and merchant interface entry #46 (design page 95), using the original path `PUT /mall4cloud_product/m/spu/update_spu_data`. The HTTP method, partial-update DTO, permission and errors are supplemental contracts; the name, per-SKU selling-price/stock and sort requirements come from the source.
+
+A real merchant Bearer token is required, with live RBAC authorization for `product:spu:update_data` bound to that exact method/path. Verified identity supplies shop ownership; client shop/operator selectors are rejected. Platform and member tokens cannot stand in for merchants.
+
+The body is `{spuId,name?,sortOrder?,skus?:[{skuId,price?,stock?}]}`. IDs are positive integer strings and at least one change is required. Omitted fields remain unchanged; explicit `null` is invalid. Name must be nonblank. Sort is an integer from 0–32767, retaining the supplemental full-edit range. SKU changes must be a nonempty array of distinct existing SKU IDs belonging to this product, each with selling price or stock or both; a subset of SKUs may be submitted. Selling prices are positive JSON numbers in yuan, exactly convertible to signed 64-bit integer fen without rounding. Stock is a nonnegative 32-bit integer and cannot be lower than current stock read after locking. Stock changes recalculate total stock across all existing SKUs with overflow checking. Success returns 204 with an empty body; all responses use `Cache-Control: no-store`.
+
+Live authorization precedes body parsing, including when the body is absent. Query parameters, unknown fields, duplicate JSON keys, trailing JSON, implicit coercion and empty updates are rejected. Invalid input returns 400, invalid identity 401, denied permission 403, missing/cross-shop products or SKUs 404, reduced stock or management conflicts such as incomplete legacy attribute snapshots 409, and authorization/database/transaction infrastructure failures 503. Quick editing retains the management readback requirement for explicit legacy migration rather than guessing missing attributes or SKU specifications.
+
+Transactions use `READ_COMMITTED`, acquiring global catalog then shop locks before current-data reads. All SKU ownership checks precede stock validation so array order cannot change 404/409 precedence. All validation precedes writes; product/SKU changes and `SPU_QUICK_UPDATE` audit commit atomically, rolling back if audit fails. SKU identities, specifications, market prices, attribute references and publication state are preserved; unsubmitted catalog snapshots are not revalidated or rewritten. Subsequent cart reads use current prices and stock. No migration, Leaf tag or allocation call is added. Aggregate SPU minimum prices, search pagination, standalone publication/deletion and violation re-listing approval remain pending; no frontend is connected. See [deployment grants](../../../deploy/README.en.md#merchant-product-quick-editing) and [test instructions](../../../tests/README.en.md#merchant-product-quick-edit-checks).
 
 ## Member cart foundation and SKU original-price quotes (product-db)
 
