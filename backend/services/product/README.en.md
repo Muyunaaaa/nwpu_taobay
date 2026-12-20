@@ -6,7 +6,7 @@ Product details, SPUs, SKUs, categories, brands, attributes, stock reservations,
 
 - Entry point in IDEA: `com.nwpu.taobay.product.ProductApplication`.
 - Default port: 9114 (override with SERVER_PORT).
-- Health endpoint: `GET /actuator/health`.
+- Implemented: health checks, product detail queries, merchant category and sales-attribute management.
 - Build from backend: `.\mvnw.cmd -pl services/product -am package`.
 - [Service ownership and pending contracts](../../../docs/service-map.en.md).
 
@@ -44,6 +44,77 @@ java -jar backend/services/product/target/product-service-0.0.1-SNAPSHOT.jar --s
 ```
 
 Run `curl.exe -i "http://localhost:9116/mall4cloud_product/ua/spu/prod_info?spuId=1001"` in a second terminal. `9999` is an unknown product ID.
+
+## Merchant categories and sales attributes (product-db)
+
+Based on [requirements §3.4.3–4 (pages 53–59)](../../../docs/网上商城系统--软件需求规格说明书.pdf#page=53), [design §3.4.4–5 (pages 61–62)](../../../docs/网上商城系统--概要设计说明书.pdf#page=61), interface table §4.2.1, §5.2/5.4.2 and security design §7. These are implemented backend contracts, not completion of product publishing. Platform category requirements are in requirements §3.5.6 and design §3.5.7.
+
+The PDFs do not individually define HTTP methods, DTOs, JSON fields, status codes, SQL table names or Leaf tags. The contracts below, `product_category` / `product_shop_attr`, audit/lock tables, platform `shopId=0`, string IDs and locking strategy are supplemental implementation decisions rather than PDF quotations.
+
+### Identity and permissions
+
+All endpoints below require a merchant `Authorization: Bearer <token>`. Product calls RBAC's `/internal/merchant-permissions/check` through Feign with the independent login service secret, token, permission code and actual server method/path. RBAC checks the live merchant session and permissions. Returned staff, shop and credential version must be positive integer strings. Missing Bearer or invalid session returns 401, permission denial 403, missing service secret, malformed authorization result or dependency outages 503. Queries and mutations always use the trusted returned `shopId`, never a client-selected shop. A merchant role alone grants no business permission; provision resources, roles and staff assignments through the existing RBAC mechanisms.
+
+Category permission codes are `product:category:read/list/platform-list/children/create/update/delete/status`; sales attribute codes are `product:attr:read/page/list/create/update/delete`. Here `read` means a single record; category `list/platform-list/children` bind to the shop tree, platform tree and parent-page endpoints, while attribute `page/list` bind to pagination and shop listing. Bind each to the actual method and full path listed below. A button name alone is insufficient. Writes serialize per shop inside a MySQL transaction and audit actor, shop, action, target, time and content. Failed auditing rolls back business writes. Platform provisioning uses a separate platform lock/audit and exposes no anonymous write endpoint.
+
+### Category endpoints
+
+All suffixes below are relative to `/mall4cloud_product/admin/category`:
+
+| Method and suffix | Request/result |
+|---|---|
+| `GET /shop_categories` | Current shop's complete tree, with `{category,children}` nodes |
+| `GET /platform_categories` | Complete platform tree, read-only |
+| `GET /get_list_by_parent_id` | `parentId` defaults to `"0"`; `scope=SHOP` (default) or `PLATFORM`; `page=1`, `size=10`, size 1–100; returns `{records,total,page,size}` |
+| `GET` base path | String `categoryId` query parameter; current shop only |
+| `POST` base path | `{parentId,name,image,icon,sortOrder}`; returns the created category with a Leaf-issued ID |
+| `PUT` base path | Creation fields plus string `categoryId`; returns the updated category |
+| `DELETE` base path | `categoryId` query parameter; success is 200 with no body |
+| `PUT /category_enable_or_disable` | `{categoryId,status}`, integer status 0/1; returns the updated category |
+
+A category contains `categoryId`, `shopId`, `parentId` (`"0"` at the root), `name`, `image`, `icon`, `sortOrder`, `status`, `level`, string-array `path` and `effectiveStatus`. Name is required and limited to 255 Unicode characters. Image is required, icon optional, each address at most 2048 characters. Sort is nonnegative, default 1; peers sort by sort order then ID. Root level is 0, child level is parent+1, and paths include the node itself. New categories have status 1. Ordinary editing rejects `status`; use the dedicated status endpoint. Creation/editing also reject `shopId`, `scope`, `level`, `path` and `effectiveStatus`; creation rejects client `categoryId`.
+
+Parents must belong to the same shop/platform domain. Self-parenting and moving beneath descendants are rejected. Categories with children cannot currently change parent (409), preventing stale descendant paths. Deleting categories with children or product references returns 409. Missing/cross-shop targets return 404; invalid formats, lengths or pagination return 400. Merchant categories support multiple levels with a supplemental technical limit of 32 levels (level 0–31), checked on creation and moves to keep tree responses serializable; platform provisioning allows at most three. Supplemental `effectiveStatus` is 0 if the node or an ancestor is disabled; descendant `status` values are retained.
+
+Disabling a category atomically sets `published=false` on products bound to it or its descendants and audits the affected count. Moving a product category beneath a disabled ancestor likewise unpublishes corresponding products. Re-enabling a category does not automatically republish products; later product operations/review determine that. This recovery policy, refusal to move non-leaf categories and refusal to delete referenced categories are conservative supplemental contracts not individually prescribed by the source. Legacy products without explicit shop/category ownership are not guessed into a tenant. `ProductCategories.provisionPlatform` is a trusted Java provisioning seam whose caller must authenticate/authorize the platform operator. Platform identity and category HTTP CRUD are not complete; merchants cannot modify platform categories.
+
+### Shop sales attribute endpoints
+
+All suffixes below are relative to `/mall4cloud_product/admin/attr`; only shop sales attributes are currently handled:
+
+| Method and suffix | Request/result |
+|---|---|
+| `GET /page` | Optional `name` substring filter; `page=1`, `size=10` (1–100); returns `{records,total,page,size}` |
+| `GET /get_shop_attrs` | Current shop's sales attribute array |
+| `GET` base path | String `attrId` query parameter; returns one attribute |
+| `POST` base path | `{"name":"颜色","description":"商品颜色","values":["红","蓝"]}`; returns `{"attrId":"..."}` |
+| `PUT` base path | Creation fields plus string `attrId`; success is 200 with no body |
+| `DELETE` base path | String `attrId` query parameter; success is 200 with no body |
+
+Attributes contain `attrId`, `shopId`, `attrType:0`, `name`, `description`, ordered `values`, `createdAt` and `updatedAt`. Name is required, at most 20 Unicode characters. Description can be omitted as an empty string, at most 30 characters. At least one nonblank value is required, each at most 20 characters. Repeated values remove their earlier occurrence and append at the end, following merchant requirements. Attribute names are case-sensitive and unique per shop; duplicates return 409 (the uniqueness scope is supplemental). Unknown body fields and repeated/unknown query parameters are rejected. Client `shopId`, `attrType` or category bindings cannot elevate access. Invalid input returns 400, missing/cross-shop targets 404, database outages 503.
+
+Platform basic attributes, search flags, category associations and `/admin/attr/get_attrs_by_category_id` remain pending. Sales attributes are not yet referenced by products/SKUs; later references must define update/deletion compatibility.
+
+### Deployment and migrations
+
+The `product-db` profile adds Flyway V4–V6, preserving V1–V3. V4 adds nullable shop/platform-category/shop-category columns to legacy SPUs, retaining unknown ownership as NULL, plus catalog lock/audit tables. V5/V6 create categories and the independent shop sales-attribute table. Public product detail paths, yuan response units and existing SKU price fields remain unchanged.
+
+Apply optional [compose.catalog.yaml](../../../deploy/compose.catalog.yaml) **after** `compose.yaml` → `compose.product.yaml` → `compose.registration.yaml` → `compose.multishop.yaml` → `compose.rbac.yaml`. It explicitly supplies product's `LOGIN_SERVICE_TOKEN`, `RBAC_URL=http://rbac:9102` and `LEAF_URL=http://leaf:9115`, and enables catalog Leaf initialization. The default deployment does not automatically integrate existing Redis/RBAC/Leaf or grant catalog permissions. Prepare the independent database passwords/login secret and complete base database/Leaf initialization using the respective override instructions first.
+
+New [06-init-product-catalog-leaf.sh](../../../scripts/mysql/init/06-init-product-catalog-leaf.sh) maintains Leaf tags `product_category` and `product_attr`. **Before running it in an existing environment, stop every product writer and Leaf, including other writers obtaining IDs from Leaf; restart Leaf/product afterward.** Initialization uses `max(existing business maximum ID+1, default starting point)` and preserves higher existing allocation watermarks through `GREATEST`. Defaults 3000000/4000000 and step 1000 are supplemental local parameters. Restoring backups requires checking catalog IDs and Leaf watermarks together, above every issued ID. Never delete/reset allocation rows or keep a Leaf process with an old cached segment running across initialization.
+
+```powershell
+$catalogArgs = @('--env-file', 'deploy/.env', '-f', 'deploy/compose.yaml', '-f', 'deploy/compose.product.yaml', '-f', 'deploy/compose.registration.yaml', '-f', 'deploy/compose.multishop.yaml', '-f', 'deploy/compose.rbac.yaml', '-f', 'deploy/compose.catalog.yaml')
+docker compose @catalogArgs config --quiet
+docker compose @catalogArgs stop product leaf
+docker compose @catalogArgs up -d --wait mysql
+docker compose @catalogArgs exec -T mysql bash /docker-entrypoint-initdb.d/06-init-product-catalog-leaf.sh
+docker compose @catalogArgs up -d --build leaf product
+```
+
+Complete initialization before the first allocation/write. No default merchant, role or catalog data is created. Consult auth/multishop/RBAC READMEs for login, authorization and base deployment. With Podman, Java 17 and isolated MySQL 8.4/Redis, full backend `verify` passed all 151 tests (45 in product), without failures or skips. HTTP contract tests exercise actual Feign clients against isolated upstream fixtures. Leaf initialization passed fresh-seed, restore-watermark advancement and repeated-run preservation checks; all six Compose overlays merged successfully. Real product→RBAC→auth→multishop and Leaf acceptance also passed, including CRUD, tenant/member isolation, separate query grants, immediate revocation and SQL audit rollback.
+
+Product publishing/editing, brands, management lists, yuan-to-fen entry and new product inventory rules remain pending. Confirmed supplemental business rule: successfully saved new products go directly on sale; products removed for violations still require a re-listing application. The original management list belongs to search at `/mall4cloud_search/m/search/page`; no `/spu/page` is added. Conflicting minimum-price naming, violation/review states, republication and SKU reference rules must be clarified with source traceability in the next increment.
 
 ## Interface design records
 
