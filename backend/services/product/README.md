@@ -4,11 +4,11 @@
 
 职责：商品详情、SPU/SKU、属性、品牌、分类、库存锁定、购物车及金额计算。结算进入确认订单后由 order 负责；商品评价接口待补充。
 
-设计接口前缀：`/mall4cloud_product`。接口表中的代表路径或路径族：a/shop_cart、admin/spu、admin/attr、admin/category。商家分类/销售属性及平台属性/品牌/分类后端已实现；商家商品录入/管理回读/编辑见下文；管理列表与购物车仍待实现。
+设计接口前缀：`/mall4cloud_product`。接口表中的代表路径或路径族：a/shop_cart、admin/spu、admin/attr、admin/category。商家分类/销售属性及平台属性/品牌/分类后端已实现；商家商品录入/管理回读/编辑见下文；会员购物车及原价报价见下文；商品管理列表仍待实现。
 
 - IDEA 入口：`com.nwpu.taobay.product.ProductApplication`。
 - 默认端口：9114；可通过 `SERVER_PORT` 修改。
-- 已实现：健康检查、商品详情查询、商家分类及销售属性管理、平台商品目录管理及商家商品录入/编辑。
+- 已实现：健康检查、商品详情查询、商家分类及销售属性管理、平台商品目录管理、商家商品录入/编辑及会员购物车基础。
 - 从 backend 目录单独构建：`.\mvnw.cmd -pl services/product -am package`。
 - [服务边界与待设计接口](../../../docs/service-map.md)。
 
@@ -209,6 +209,47 @@ Flyway V10 增加卖点、品牌/排序、总库存、属性快照与引用，�
 [09-init-product-publication-leaf.sh](../../../scripts/mysql/init/09-init-product-publication-leaf.sh) 在 `PRODUCT_CATALOG_ENABLED=true` 时初始化 `product_spu`/`product_sku` 标签，按既有最大 ID+1、最低 6000000/7000000、步长 1000 保留更高水位。已有环境先停所有商品写入方及 Leaf，按 06→08→09 初始化后重启，不能保留缓存旧号段的 Leaf。脚本不创建示例商品或权限。
 
 本增量不含 SPU 聚合最低价格、search 商品管理分页、独立快捷编辑、违规审核/重新上架申请、删除与单独上下架接口、前端或图片上传。商品管理列表仍属于 `/mall4cloud_search/m/search/page`，不新增 `/spu/page`。验证命令见[测试说明](../../../tests/README.md)。
+
+## 会员购物车基础与 SKU 原价报价（product-db）
+
+依据[需求 §3.3.6–9](../../../docs/网上商城系统--软件需求规格说明书.pdf#page=26)、[设计 §3.3.6–9](../../../docs/网上商城系统--概要设计说明书.pdf#page=38)及用户接口表 #30–37（设计第 88 页）。本增量提供持久化、增改数量、选中、删除、统计、失效项及按当前 SKU 原价报价；不代表订单创建或完整优惠结算完成。HTTP 方法、DTO、错误码、配送合并规则、幂等、统计口径、选中状态、快照及金额表示属于补充实现契约，原文接口表及摘录保留在后。
+
+### 身份、路径与请求
+
+所有路径位于 `/mall4cloud_product/a/shop_cart`，要求真实会员 `Authorization: Bearer <token>`。每次请求（含幂等重放）均调用 user 既有本人资料接口，实时验证会员会话及账号启用状态；会员 ID 仅取验证结果，不接受请求指定会员、店铺、单价或金额，商家/平台令牌不能代替会员身份。product 不直连 user 数据库，服务故障或畸形身份结果返回 503，无效或失效身份 401。
+
+| 方法与后缀 | 请求及结果 |
+|---|---|
+| `GET /info` | 无查询参数；按 `shops:[{shopId,items}]` 分组返回本人购物车，旧数据店铺未知时 `shopId:null`，不伪造店名 |
+| `GET /amount_info` | 无查询参数；报价所有已选中项，成功返回 `{items,selectedCount,originalAmountFen,pricingBasis:"ORIGINAL_PRICE"}` |
+| `POST /change_item` | ADD：`{action:"ADD",spuId,skuId,quantity,deliveryMethod}`；SET：`{action:"SET",cartItemId,quantity,deliveryMethod}`；返回 `{cartItemId,quantity}` |
+| `POST /chek_items` | `{selected,cartItemIds:[...]}` 或 `{selected,all:true}`，二者互斥，持久化勾选状态后返回当前已选项严格报价；失效返回 409 并回滚本次勾选，保留原文 `chek_items` 拼写 |
+| `DELETE /delete_item` | 正文 `{cartItemIds:[...]}`，非空、无重复，支持单项或批量删除 |
+| `DELETE /delete_all` | 无正文，只清空本人购物车 |
+| `GET /prod_count` | 无查询参数；返回 `{count,validCount}`，均为字符串数量总和，不是行数 |
+| `GET /expiry_prod_list` | 无查询参数；返回 `{items:[...]}`，含本人当前失效项及原因，不自动删除 |
+
+所有 ID 为正整数字符串；`quantity` 必须为正 32 位整数；0 不隐式删除，删除确认后的操作走显式删除接口。ADD 按会员+SKU 合并（相同 SPU/规格对应稳定 SKU ID），用合并后数量重新校验实时库存；SET 是已有项的绝对数量，不能用其他会员的项。配送方式 `deliveryMethod` 必须显式为 `EXPRESS`（快递）、`LOCAL`（同城）或 `PICKUP`（自提），不设默认；同 SKU 即使配送不同仍合并，采用本次显式配送，保留该项既有选中状态。新项默认选中 true，选中状态持久化。批量操作先校验全体所有权，不存在或跨会员项返回 404，整批回滚。
+
+仅 ADD 要求 `Idempotency-Key`，格式 `[A-Za-z0-9._:-]{1,128}`。同一会员/key 保存规范化请求及首次 `{cartItemId,quantity}`；同请求重放只返回首次结果，不再次累加或更改配送，即使商品或购物项之后被删除。相同 key 用于不同请求返回 409；每次新意图使用新 key，响应丢失重试复用原 key。重放仍检查当前会员身份。该幂等规则是避免网络重试重复加购的补充契约。
+
+所有购物车接口拒绝查询参数；正文拒绝未知字段、重复 JSON 键、尾随 JSON 和隐式类型转换。枚举/格式/重复 ID 或缺 ADD 幂等键返回 400；不可加购商品、库存不足、幂等冲突及报价失效返回 409；本人项不存在或归属不符返回 404，数据库故障 503。两个 DELETE 成功返回 200 空正文。
+
+### 实时有效性、展示与报价
+
+购物项保留展示快照，不设指向 SPU/SKU 的外键阻挡商家删除；读取和报价实时校验商品存在、SKU 存在且属于该 SPU、上架状态、库存及价格。`info` 返回 `shops` 及字符串 `count`/`validCount`/`selectedCount`。每项包含 `cartItemId`、`spuId`、`skuId`、可空 `shopId`、`name`/`mainImage`/`specs`（属性名→值）、数量、配送、选中状态、`valid`、`invalidReason`、字符串或 null 的 `unitPriceFen`/`subtotalFen`、整数或 null 的 `availableStock`；商品和 SKU 均存在且正确关联时，名称、主图、店铺和规格取实时值；否则回退展示快照。单价和库存仅在 SKU 归属匹配时返回，`SKU_MISMATCH` 不展示其他商品的价格或库存。失效项可展示仍能可信读取的单价，但 `subtotalFen` 为 null；快照不是价格或库存依据。`count` 包含失效项数量，`validCount` 为有效项数量总和，`selectedCount` 为已选项数量总和。
+
+失效原因包括 `PRODUCT_MISSING`、`SKU_MISSING`、`SKU_MISMATCH`、`UNPUBLISHED`、`INSUFFICIENT_STOCK`、`PRICE_UNAVAILABLE`。旧商品缺少 `price_fen` 时，允许从既有元价格精确转换为正整数分；不能整分转换或非正价格视为不可报价，禁止舍入或假造零价。
+
+金额按实时 SKU 单价×数量以整数分精确计算，金额及数量汇总以字符串输出，避免 JavaScript 大整数精度损失；不依赖 SPU 聚合最低价格命名。`amount_info` 任一已选项失效即返回 409，不静默跳过；无选中项返回数量和原价金额 0。`chek_items` 按原文“计算价格”执行报价，并补充持久化选中状态；任一当前已选项失效则 409，勾选变更同事务回滚。`amount_info` 可单独读取当前已选项报价。报价不预占或扣减库存，不创建订单，不返回假定优惠、积分、运费或支付金额；订单提交时仍须重新验证实时库存与价格。
+
+### 持久化、部署与验证范围
+
+所有购物车响应使用 `Cache-Control: no-store`。购物车事务使用 `READ_COMMITTED`；读取商品状态时依次获取会员锁→全局目录锁→按店铺 ID 升序的店铺锁，避免锁前查询建立旧快照；该并发策略属于补充实现契约。
+
+Flyway V12 在 product 库增加 `product_member_cart_lock`、`product_member_cart_item`、`product_member_cart_request` 三张表，会员内变更串行执行；购物项采用内部自增 ID 并以字符串返回，不为其增加 Leaf 标签，不改既有业务 Leaf 初始化。商品删除不清除快照或 ADD 首次响应历史。购物车展示与统计批量关联当前商品数据，统计不解码规格；批量选择/删除先分批校验全部归属，再以每批最多 500 项更新或删除，任一失败整批回滚。product 通过 `USER_URL` 指向 user（直启默认 `http://localhost:9105`，Compose 为 `http://user:9105`），user 仍需连通 auth、数据库并配置既有登录服务密钥。没有新增默认会员或购物车数据。
+
+使用既有商品测试命令验证，范围见[测试说明](../../../tests/README.md#会员购物车验证)。前端登录跳转/删除确认、配送业务履约、促销折扣、优惠券、运费、积分、发票、地址、订单和支付仍待后续；本段不声明完整 §3.3.9 结算已完成。
 
 ## 接口原文对照
 

@@ -120,3 +120,9 @@ docker compose @platformArgs ps
 沿用上述商品/目录覆盖文件，SPU/SKU 首次发号前须完成 Leaf 初始化。停所有商品写入方与 Leaf，按 06→08→09 执行后重启。[09-init-product-publication-leaf.sh](../scripts/mysql/init/09-init-product-publication-leaf.sh) 要求 `PRODUCT_CATALOG_ENABLED=true`，按已有最大 ID 以上初始化 `product_spu`/`product_sku`，最低水位 6000000/7000000、步长 1000，不降低更高水位；新卷按文件顺序执行，不能在重新初始化后沿用 Leaf 旧缓存号段。
 
 Flyway V10 增加商品录入字段、属性引用及每 SKU 精确分，同时兼容既有元存储，旧记录新字段保持可空；V11 增加平台基本属性补充 `required` 标记，默认 false、独立于搜索标志，销售属性不得为 true。既有迁移不重写。须经可信 RBAC 流程配置绑定 `POST/GET/PUT /mall4cloud_product/admin/spu` 的商家 `product:spu:create/read/update` 资源、角色及员工关联，不创建默认授权、账号或商品。完整请求/回读及下架商品编辑规则见[商品契约](../backend/services/product/README.md#商家商品录入回读与编辑product-db)。新保存商品按用户确认直接上架，编辑保留状态；SPU 聚合最低价格命名待确认，搜索管理分页、完整发布场景及前端仍未完成。
+
+## 会员购物车基础
+
+购物车沿用 `product-db`，Flyway V12 持久化会员锁、购物项及 ADD 幂等记录。内部购物项 ID 不需要新数据库、Leaf 标签或发号初始化脚本。沿用商品/目录覆盖文件，并为 Compose 中的 product 配置 `USER_URL=http://user:9105`（直启默认 `http://localhost:9105`）。user 的既有本人资料接口负责通过 auth 校验会话及会员当前启用状态；需保持 user/auth/数据库/Redis 可达并沿用登录密钥配置。product 携带会员 Bearer 访问本人接口，不读取 user 数据库，也不信任客户端会员 ID 头。
+
+不创建默认购物车数据；展示快照不通过商品/SKU 外键阻挡商家修改。ADD 必须提供合法 `Idempotency-Key`，同请求重试复用、新加购意图换新 key。配送、选中、失效项及原价报价规则见[购物车契约](../backend/services/product/README.md#会员购物车基础与-sku-原价报价product-db)。购物车报价不创建订单，不代表促销、运费、积分或完整结算已实现。
