@@ -24,7 +24,7 @@ class AreaControllerTests {
     @Test
     void seedHasUniqueSortedCodesAndCompletePaths() throws Exception {
         var areas = query("list");
-        assertThat(areas).hasSize(3453).extracting(Area::id).isSorted().doesNotHaveDuplicates();
+        assertThat(areas).hasSize(3445).extracting(Area::id).isSorted().doesNotHaveDuplicates();
         var parents = areas.stream().map(Area::pid).collect(java.util.stream.Collectors.toSet());
         for (Area area : areas) {
             assertThat(area.name()).isNotBlank();
@@ -56,21 +56,32 @@ class AreaControllerTests {
     @Test
     void bothListsKeepCanonicalZonesWithoutTheirAliases() throws Exception {
         var all = query("list");
-        assertThat(all).extracting(Area::id).doesNotContain("130390", "220192", "320590", "320591",
-                "340190", "340191", "371091", "410190", "410191");
-        assertThat(all).contains(
+        assertThat(all).extracting(Area::id).doesNotContain(
+                "130390", "131090", "220192", "320590", "320591", "320890", "321090", "340190", "340191",
+                "341390", "370190", "370690", "370890", "371091", "410190", "410191", "411690");
+        var canonical = List.of(
                 new Area("130371", "130300", "秦皇岛市经济技术开发区", true, null),
+                new Area("131071", "131000", "廊坊经济技术开发区", true, null),
                 new Area("220171", "220100", "长春经济技术开发区", true, null),
                 new Area("220174", "220100", "长春汽车经济技术开发区", true, null),
                 new Area("320505", "320500", "虎丘区", true, null),
                 new Area("320571", "320500", "苏州工业园区", true, null),
+                new Area("320871", "320800", "淮安经济技术开发区", true, null),
+                new Area("321071", "321000", "扬州经济技术开发区", true, null),
                 new Area("340171", "340100", "合肥高新技术产业开发区", true, null),
                 new Area("340172", "340100", "合肥经济技术开发区", true, null),
                 new Area("340173", "340100", "合肥新站高新技术产业开发区", true, null),
+                new Area("341372", "341300", "宿州经济技术开发区", true, null),
+                new Area("370171", "370100", "济南高新技术产业开发区", true, null),
+                new Area("370671", "370600", "烟台高新技术产业开发区", true, null),
+                new Area("370672", "370600", "烟台经济技术开发区", true, null),
+                new Area("370871", "370800", "济宁高新技术产业开发区", true, null),
                 new Area("371072", "371000", "威海经济技术开发区", true, null),
                 new Area("410171", "410100", "郑州经济技术开发区", true, null),
-                new Area("410172", "410100", "郑州高新技术产业开发区", true, null));
-        for (String pid : List.of("130300", "220100", "320500", "340100", "371000", "410100")) {
+                new Area("410172", "410100", "郑州高新技术产业开发区", true, null),
+                new Area("411671", "411600", "周口临港开发区", true, null));
+        assertThat(all).containsAll(canonical);
+        for (String pid : canonical.stream().map(Area::pid).distinct().toList()) {
             assertThat(query("list_by_pid?pid=" + pid))
                     .containsExactlyElementsOf(all.stream().filter(a -> pid.equals(a.pid())).toList());
         }
