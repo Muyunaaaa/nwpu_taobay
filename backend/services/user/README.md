@@ -83,7 +83,9 @@ Flyway 迁移创建会员账号表，保存会员 ID、唯一手机号、BCrypt 
 
 Flyway [V3](src/main/resources/db/migration/V3__create_area.sql) 创建 MySQL 表 `area`，[V4](src/main/resources/db/migration/V4__seed_area.sql) 导入 3,468 条初始数据，来自 [@vant/area-data 2.2.0](src/main/resources/areas/LICENSE.txt)，已排除台湾省下级记录。这是收货地址选择数据，未与官方区划实时同步。
 
-[V5](src/main/resources/db/migration/V5__enforce_exact_area_status.sql) 清理并禁止状态值末尾的空格。[V6](src/main/resources/db/migration/V6__update_shipping_areas.sql) 对照[民政部 2023 年区划代码](https://www.mca.gov.cn/mzsj/xzqh/2023/202301xzqh.html)和[中山市镇街名录](https://www.zs.gov.cn/links/zjjg.html)，停用港闸区、梅列区、长岛县、东升镇，更新民众街道、南朗街道的名称。中山镇街沿用商城六位编码。默认可见 3,464 条，含暂不支持的台湾省。
+[V5](src/main/resources/db/migration/V5__enforce_exact_area_status.sql) 清理并禁止状态值末尾的空格。[V6](src/main/resources/db/migration/V6__update_shipping_areas.sql) 对照[民政部 2023 年区划代码](https://www.mca.gov.cn/mzsj/xzqh/2023/202301xzqh.html)和[中山市镇街名录](https://www.zs.gov.cn/links/zjjg.html)，停用港闸区、梅列区、长岛县、东升镇，更新民众街道、南朗街道的名称。中山镇街沿用商城六位编码。
+
+[V7](src/main/resources/db/migration/V7__deduplicate_zones_and_update_jiayuguan.sql) 停用秦皇岛、长春、苏州、合肥、威海、郑州的 9 个重复园区别名，保留对应的完整名称或行政区。按[嘉峪关市镇街名录](https://www.jyg.gov.cn/zfxxgk/bmjdxzptlj/index.html)保留三镇，停用三个旧区和“市辖区”占位项，为雄关街道、钢城街道分配商城编码 `620296`、`620297`。默认可见 3,453 条，含暂不支持的台湾省。
 
 - 内部主键 `id` 和父键 `parent_id` 负责关联。对外的 `id` 使用 `area_code`，`pid` 使用父级的 `area_code`，省级父键在库中为 NULL。父级必须比子级高一级。
 - 通过新版本迁移或受控数据库事务维护数据。先写父级再写子级，核对编码和同级名称后提交。保留旧主键与编码，停用时设 `status='DISABLED'`。暂不支持时设 `UNSUPPORTED`，该项可见且带提示。两种状态都隐藏整棵下级目录。恢复 `ACTIVE` 前应先核实并补齐下级数据。

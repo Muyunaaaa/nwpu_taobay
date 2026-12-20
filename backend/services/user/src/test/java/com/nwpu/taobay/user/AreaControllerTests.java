@@ -24,7 +24,7 @@ class AreaControllerTests {
     @Test
     void seedHasUniqueSortedCodesAndCompletePaths() throws Exception {
         var areas = query("list");
-        assertThat(areas).hasSize(3464).extracting(Area::id).isSorted().doesNotHaveDuplicates();
+        assertThat(areas).hasSize(3453).extracting(Area::id).isSorted().doesNotHaveDuplicates();
         var parents = areas.stream().map(Area::pid).collect(java.util.stream.Collectors.toSet());
         for (Area area : areas) {
             assertThat(area.name()).isNotBlank();
@@ -51,6 +51,41 @@ class AreaControllerTests {
             assertThat(query("list_by_pid?pid=" + area.pid()))
                     .containsExactlyElementsOf(all.stream().filter(a -> area.pid().equals(a.pid())).toList());
         }
+    }
+
+    @Test
+    void bothListsKeepCanonicalZonesWithoutTheirAliases() throws Exception {
+        var all = query("list");
+        assertThat(all).extracting(Area::id).doesNotContain("130390", "220192", "320590", "320591",
+                "340190", "340191", "371091", "410190", "410191");
+        assertThat(all).contains(
+                new Area("130371", "130300", "秦皇岛市经济技术开发区", true, null),
+                new Area("220171", "220100", "长春经济技术开发区", true, null),
+                new Area("220174", "220100", "长春汽车经济技术开发区", true, null),
+                new Area("320505", "320500", "虎丘区", true, null),
+                new Area("320571", "320500", "苏州工业园区", true, null),
+                new Area("340171", "340100", "合肥高新技术产业开发区", true, null),
+                new Area("340172", "340100", "合肥经济技术开发区", true, null),
+                new Area("340173", "340100", "合肥新站高新技术产业开发区", true, null),
+                new Area("371072", "371000", "威海经济技术开发区", true, null),
+                new Area("410171", "410100", "郑州经济技术开发区", true, null),
+                new Area("410172", "410100", "郑州高新技术产业开发区", true, null));
+        for (String pid : List.of("130300", "220100", "320500", "340100", "371000", "410100")) {
+            assertThat(query("list_by_pid?pid=" + pid))
+                    .containsExactlyElementsOf(all.stream().filter(a -> pid.equals(a.pid())).toList());
+        }
+    }
+
+    @Test
+    void jiayuguanHasExactlyThreeTownsAndTwoSubdistricts() throws Exception {
+        var expected = List.of(
+                new Area("620293", "620200", "新城镇", true, null),
+                new Area("620294", "620200", "峪泉镇", true, null),
+                new Area("620295", "620200", "文殊镇", true, null),
+                new Area("620296", "620200", "雄关街道", true, null),
+                new Area("620297", "620200", "钢城街道", true, null));
+        assertThat(query("list_by_pid?pid=620200")).containsExactlyElementsOf(expected);
+        assertThat(query("list")).filteredOn(a -> a.pid().equals("620200")).containsExactlyElementsOf(expected);
     }
 
     @Test
