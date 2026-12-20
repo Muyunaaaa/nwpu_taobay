@@ -59,3 +59,7 @@ Podman 增加 `--engine podman`；自定义端口用 `--auth-url`、`--gateway-u
 ## 平台商品目录验证
 
 准备 Docker 兼容运行时后，从仓库根目录运行 `sh backend/mvnw -f backend/pom.xml -pl services/product -am test`（Windows 使用 `backend\mvnw.cmd`）。`PlatformProductAttributeTests`、`ProductBrandTests`、`ProductPlatformCategoryTests` 覆盖数据库校验、全局分类引用、三级限制、跨店铺下架及事务审计；`ProductPlatformAccessTests`、`ProductPlatformCatalogHttpTests` 使用隔离上游 fixture 检查独立平台授权、显式分域和 HTTP 契约。这些 fixture 不替代真实 platform→RBAC→auth 联调。验证结果记录在对应 PR 与 CI 中。
+
+## 商家商品录入验证
+
+准备 Docker 兼容运行时后，运行 `sh backend/mvnw -f backend/pom.xml -pl services/product -am test`（Windows 使用 `backend\mvnw.cmd`）。录入测试保留在既有商品测试目录：`ProductPublicationMigrationTests` 检查旧数据迁移兼容，`ProductPublicationIdsTests` 检查 Leaf 发号契约，`ProductPublicationReferenceTests` 检查商品引用及目录删除保护。`ProductPublicationTests` 综合覆盖精确金额与公开详情兼容、属性/分类/品牌校验、SKU 组合和身份保留、库存不得减少、下架商品编辑不重上架、事务审计回滚、HTTP 权限/归属/严格解析、旧商品缺快照时拒绝管理操作，以及分类下架与录入并发串行化。录入变更应执行完整商品模块测试集。使用专用测试库和隔离上游 fixture，勿向共享开发数据填入样例商品。测试与接口回读不代表前端、搜索或交易主线整体验收，执行结果记录在对应 PR/CI。

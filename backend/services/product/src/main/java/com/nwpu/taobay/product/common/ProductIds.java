@@ -19,6 +19,8 @@ public class ProductIds {
                     case "category" -> "product_category";
                     case "attr" -> "product_attr";
                     case "brand" -> "product_brand";
+                    case "spu" -> "product_spu";
+                    case "sku" -> "product_sku";
                     default -> throw new IllegalArgumentException("Unknown product ID kind");
                 };
         try {

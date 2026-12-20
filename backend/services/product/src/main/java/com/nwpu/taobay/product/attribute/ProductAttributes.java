@@ -157,6 +157,16 @@ public class ProductAttributes {
         id(attrId);
         lock.acquire(actor.shopId());
         var before = get(actor, attrId);
+        if (db.queryForObject(
+                        "SELECT COUNT(*) FROM product_spu_attr_reference r JOIN product_spu p ON"
+                            + " p.spu_id=r.spu_id WHERE r.attr_source='MERCHANT' AND r.attr_id=?"
+                            + " AND p.shop_id=?",
+                        Long.class,
+                        attrId,
+                        actor.shopId())
+                > 0)
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT, "Attribute is referenced by products");
         db.update(
                 "DELETE FROM product_shop_attr WHERE shop_id=? AND attr_id=?",
                 actor.shopId(),

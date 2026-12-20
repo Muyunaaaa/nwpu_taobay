@@ -6,7 +6,7 @@ Product details, SPUs, SKUs, categories, brands, attributes, stock reservations,
 
 - Entry point in IDEA: `com.nwpu.taobay.product.ProductApplication`.
 - Default port: 9114 (override with SERVER_PORT).
-- Implemented: health checks, product detail queries, merchant categories/sales attributes and platform catalog management.
+- Implemented: health checks, product detail queries, merchant categories/sales attributes and platform catalog management and merchant product entry/editing.
 - Build from backend: `.\mvnw.cmd -pl services/product -am package`.
 - [Service ownership and pending contracts](../../../docs/service-map.en.md).
 
@@ -18,7 +18,7 @@ A published product returns `200`. A missing, malformed, or non-positive ID retu
 
 ### Using MySQL
 
-The `product-db` profile enables the dedicated `taobay_product` database. Flyway creates the product and SKU tables on startup. The API reads published products and their SKUs and returns the current price and available stock per SKU. The new database starts empty. Product entry, reviews, favorites, and promotions remain pending.
+The `product-db` profile enables the dedicated `taobay_product` database. Flyway creates the product and SKU tables on startup. The API reads published products and their SKUs and returns the current price and available stock per SKU. The new database starts empty. Merchant product entry is described below; reviews, favorites and promotions remain pending.
 
 Add `PRODUCT_DB_PASSWORD` to `deploy/.env` using a distinct value of at least 24 letters and digits. This configuration reuses the existing MySQL instance and data volume. Run from the repository root:
 
@@ -93,7 +93,7 @@ All suffixes below are relative to `/mall4cloud_product/admin/attr`; only shop s
 
 Attributes contain `attrId`, `shopId`, `attrType:0`, `name`, `description`, ordered `values`, `createdAt` and `updatedAt`. Name is required, at most 20 Unicode characters. Description can be omitted as an empty string, at most 30 characters. At least one nonblank value is required, each at most 20 characters. Repeated values remove their earlier occurrence and append at the end, following merchant requirements. Attribute names are case-sensitive and unique per shop; duplicates return 409 (the uniqueness scope is supplemental). Unknown body fields and repeated/unknown query parameters are rejected. Client `shopId`, `attrType` or category bindings cannot elevate access. Invalid input returns 400, missing/cross-shop targets 404, database outages 503.
 
-See the independent platform catalog section below for platform attributes and category queries. Sales attributes are not yet referenced by products/SKUs; later references must define update/deletion compatibility.
+See the independent platform catalog section below for platform attributes and category queries. Product-referenced sales attributes cannot be deleted; existing products retain snapshots as described below.
 
 ### Deployment and migrations
 
@@ -112,12 +112,13 @@ docker compose @catalogArgs stop product leaf
 docker compose @catalogArgs up -d --wait mysql
 docker compose @catalogArgs exec -T mysql bash /docker-entrypoint-initdb.d/06-init-product-catalog-leaf.sh
 docker compose @catalogArgs exec -T mysql bash /docker-entrypoint-initdb.d/08-init-platform-product-leaf.sh
+docker compose @catalogArgs exec -T mysql bash /docker-entrypoint-initdb.d/09-init-product-publication-leaf.sh
 docker compose @catalogArgs up -d --build leaf product
 ```
 
-Complete initialization before the first allocation/write. No default merchant, role or catalog data is created. Consult auth/multishop/RBAC READMEs for login, authorization and base deployment. With Podman, Java 17 and isolated MySQL 8.4/Redis, full backend `verify` passed all 151 tests (45 in product), without failures or skips. HTTP contract tests exercise actual Feign clients against isolated upstream fixtures. Leaf initialization passed fresh-seed, restore-watermark advancement and repeated-run preservation checks; all six Compose overlays merged successfully. Real product→RBAC→auth→multishop and Leaf acceptance also passed, including CRUD, tenant/member isolation, separate query grants, immediate revocation and SQL audit rollback.
+Complete initialization before the first allocation/write. No default merchant, role or catalog data is created. Consult auth/multishop/RBAC READMEs for login, authorization and base deployment. With JDK 17 or 21 and a Docker-compatible runtime available, run `sh backend/mvnw -f backend/pom.xml -pl services/product -am test` from the repository root for product checks; run full backend `verify` before submission. Database/dependency tests use isolated environments. See [test instructions](../../../tests/README.en.md) for scope and execution; record results in the corresponding PR/CI.
 
-Product publishing/editing, management lists, yuan-to-fen entry and new product inventory rules remain pending. User-confirmed supplemental business rule (not an explicit PDF rule): successfully saved new products go directly on sale; products removed for violations still require a re-listing application. The original management list belongs to search at `/mall4cloud_search/m/search/page`; no `/spu/page` is added. Conflicting minimum-price naming, violation/review states, republication and SKU reference rules must be clarified with source traceability in the next increment.
+Merchant product entry, management readback and editing are described below. Management lists, aggregate minimum prices, violation review and re-listing applications remain pending. New products going directly on sale is a user-confirmed supplemental rule, not explicit PDF text.
 
 ## Platform product catalog (product-db)
 
@@ -137,11 +138,13 @@ Platform creation and updates enforce three levels (0–2), computing parent-der
 
 ### Platform attributes
 
-Platform realm GET/POST/PUT/DELETE `/admin/attr` and `/page` access independent platform attribute tables. Creation accepts `{name,description,attrType,searchType,values,categoryIds}`; updates add string `attrId`. Creation returns `{attrId}`; update/deletion return empty bodies. Records include these fields plus `attrId`, `shopId:"0"`, `createdAt`, `updatedAt`. Pagination/name substring filters follow the merchant table.
+Platform realm GET/POST/PUT/DELETE `/admin/attr` and `/page` access independent platform attribute tables. Creation accepts `{name,description,attrType,searchType,values,categoryIds,required}`; updates add string `attrId`. Creation returns `{attrId}`; update/deletion return empty bodies. Records include these fields plus `attrId`, `shopId:"0"`, `createdAt`, `updatedAt`. Pagination/name substring filters follow the merchant table.
 
 Names are required and limited to 20 Unicode code points; optional descriptions to 30. `attrType` defaults to 1 (basic), with 0 for sales. `searchType` defaults to 0, allows 0/1, and cannot be 1 for sales attributes. Basic attributes require at least one real platform category. Values are mandatory only for searchable basic attributes. Each supplied value must be nonblank and at most 20 code points. Duplicate values return 400 preserving the previous record, unlike merchant sales-attribute remove-and-append behavior. Category IDs are deduplicated and cannot reference shop categories. Defaults, backend duplicate handling and field contracts are supplemental.
 
-`GET /admin/attr/get_attrs_by_category_id?categoryId=...&attrType=1` returns attributes bound to the specified platform category; `attrType` allows 0/1, default 1. Both realms independently require `product:attr:category-list`. Platform `GET /admin/attr/get_shop_attrs?shopId=...` requires an explicit positive shop ID and platform `product:attr:list` grant to read that shop's sales attributes. Merchants still read only their own and reject `shopId`. Platform attributes do not yet have SPU/SKU references; later publishing must define update/deletion compatibility.
+`GET /admin/attr/get_attrs_by_category_id?categoryId=...&attrType=1` returns attributes bound to the specified platform category; `attrType` allows 0/1, default 1. Both realms independently require `product:attr:category-list`. Platform `GET /admin/attr/get_shop_attrs?shopId=...` requires an explicit positive shop ID and platform `product:attr:list` grant to read that shop's sales attributes. Merchants still read only their own and reject `shopId`. Product-referenced attributes cannot be deleted; catalog editing preserves snapshots and product editing revalidates them.
+
+The supplemental boolean `required` defaults to false, is returned in platform attribute records and category queries, and can be true only for basic attributes. Full PUT omission resets it to false; it is independent of `searchType`.
 
 ### Brands
 
@@ -158,13 +161,51 @@ Paths below are relative to `/mall4cloud_product/platform/brand`, requiring plat
 
 Only the brand status endpoint requires `Idempotency-Key`, matching `[A-Za-z0-9._:-]{1,128}`; missing/invalid keys return 400. Automatic toggling follows the PDF; durable request deduplication is a supplemental retry contract. Use a new key for each intended operation and reuse the same key when retrying a lost response. For the same platform staff ID, key and brand, retries return the first complete persisted Brand snapshot without another toggle or audit, even after later edits, toggles or deletion. Reusing that staff/key pair for another brand returns 409. Status, audit and request snapshot commit in one transaction; failed transactions can retry with the same key. Records have no automatic expiry, and replay still requires current platform authentication and authorization.
 
-Name/logo are required. The source has no name length maximum, so no business maximum is added; LONGTEXT retains physical limits. Optional description is limited to 30 Unicode code points, first letter to one uppercase A–Z, sort is nonnegative/default 0, and platform category associations are optional and deduplicated. New status=1 is supplemental; ordinary editing preserves state. Brands include the fields above, string `brandId`, integer `status` and creation/update times. `GET /mall4cloud_product/admin/brand/get_brand_by_category_id?categoryId=...` independently authorizes merchant/platform callers and returns enabled brands directly bound to the given platform category, ordered by sort/ID, without ancestor inference. Consumer `/ua/brand` APIs, image uploads and product-brand references remain unfinished; brand disabling does not claim to unpublish products.
+Name/logo are required. The source has no name length maximum, so no business maximum is added; LONGTEXT retains physical limits. Optional description is limited to 30 Unicode code points, first letter to one uppercase A–Z, sort is nonnegative/default 0, and platform category associations are optional and deduplicated. New status=1 is supplemental; ordinary editing preserves state. Brands include the fields above, string `brandId`, integer `status` and creation/update times. `GET /mall4cloud_product/admin/brand/get_brand_by_category_id?categoryId=...` independently authorizes merchant/platform callers and returns enabled brands directly bound to the given platform category, ordered by sort/ID, without ancestor inference. Product-brand references and deletion protection are implemented; consumer `/ua/brand` APIs and image uploads remain unfinished; brand disabling does not claim to unpublish products.
 
 ### Migrations and verification boundary
 
 Platform attribute and brand reads load category associations in batches of at most 500 records after reading their base rows, preserving record order and association order (attribute sort order/category ID; brand category ID).
 
 Flyway V7 creates `product_platform_attr` and category links; V8 creates `product_brand` and category links; V9 (`V9__brand_status_idempotency.sql`) creates `product_brand_status_request` keyed by `(staff_id,request_key)`, storing the first complete response without a brand foreign key so deletion does not erase retry history. Published V1–V8 migrations remain unchanged. Brand IDs use Leaf `product_brand`; platform/merchant attributes share allocation tag `product_attr` while using separate tables. Also apply `compose.platform.yaml` and provision platform identities/grants as described in deployment docs. Platform catalog tests cover database rules, realm isolation, HTTP contracts and audit boundaries; see [test instructions](../../../tests/README.en.md#platform-product-catalog-checks).
+
+## Merchant product entry, readback and editing (product-db)
+
+Based on [requirements §3.4.5–6 (pages 60–64)](../../../docs/网上商城系统--软件需求规格说明书.pdf#page=60), [design §3.4.6–7 (pages 63–65)](../../../docs/网上商城系统--概要设计说明书.pdf#page=63) and merchant interface entries #43/#47–48. This increment provides backend entry, management-detail readback and full editing, without completing the whole publishing scenario or purchase flow. HTTP methods, DTOs, status codes, exact money representation, reference/concurrency policies and binding/combination/capacity limits not individually prescribed by the source are supplemental contracts.
+
+### Endpoints and identity
+
+`/mall4cloud_product/admin/spu` requires a real merchant Bearer token. RBAC checks live `product:spu:create/read/update` grants bound to actual `POST/GET/PUT` and full paths. Shop ownership comes from verified identity, never client-selected ownership; platform/member tokens cannot stand in for merchants.
+
+| Method | Request/result |
+|---|---|
+| `POST` | Complete product body; returns string `{spuId}`; successful new saves go directly on sale (user-confirmed supplemental rule) |
+| `GET` | Positive integer string query `spuId`; management details of this shop's product, including unpublished products |
+| `PUT` | Complete body plus string `spuId`; replaces editable data while retaining publication state; 200 with an empty body |
+
+Body fields are `name`, `sellingPoints`, `platformCategoryId`, `shopCategoryId`, optional `brandId`, nullable `sortOrder`, `mainImage`, ordered `carouselImages`, optional rich-text `description`, `basicAttributes`, `salesAttributes`, `skus`. All business IDs are positive integer strings. Title, selling points, main image and both categories are required; carousels require 1–9 images. Sort can be null or 0–32767 (the nonnegative lower bound is supplemental). No business text-length limits absent from the source are added; physical database capacities still apply. Uploads and rich-text editor UI are outside this increment.
+
+`basicAttributes` is `[{attrId,value}]`: IDs must identify basic attributes directly associated with the selected platform category; values may be entered manually, without repeated IDs. Every basic attribute marked `required:true` requires a nonblank submitted value. `salesAttributes` is `[{attrId,values:[{value,image}]}]`, with at most two axes. Axes may reference this shop's sales attributes or platform sales attributes directly bound to the selected category. Values must belong to the relevant catalog. Axes/selected values cannot repeat, axis names cannot conflict, and only the first axis supports optional value images. Strict catalog binding, source discrimination and duplicate policies are supplemental.
+
+At least one SKU is required. Each is `{skuId?,specs,price,marketPrice?,stock}`: `specs` maps sales-attribute IDs to selected values and must match selected axes exactly, with no repeated combination; a subset of the Cartesian product is allowed. With no axes, exactly one SKU with empty `specs` is required. Prices must be JSON numbers in yuan, not strings; selling price must be positive, optional market price nonnegative. Conversion must yield exact integer fen within signed 64-bit range, without rounding. Stock is a nonnegative 32-bit integer; total stock sums SKUs with a 64-bit overflow check. Per-SKU selling/market prices are stored separately in fen. **No SPU aggregate minimum-price field is defined yet:** the source calls minimum selling price the product “market price”, and that naming conflict awaits clarification.
+
+Creation rejects client SKU IDs; Leaf allocates SPU/SKU IDs. Combination identity includes attribute source, ID and value; changing an attribute from platform to merchant with the same ID creates a new combination. Editing an existing specification combination must retain its old SKU ID; an old ID cannot change combinations or reduce stock. A genuinely changed combination can remove the old combination and omit the new ID for server allocation. Omitted old SKUs are deleted; retained IDs update their existing rows. Referenced SKUs that cannot be removed return 409. IDs from other products/shops are rejected. Full edits preserve publication state and cannot re-enable products removed for violations.
+
+Requests reject unknown fields, duplicate JSON keys, trailing JSON and unknown/repeated query parameters. Clients cannot set `shopId`, `published` or aggregate stock. Invalid input/catalog bindings return 400, invalid identity 401, denied permissions 403, missing/cross-shop products or SKUs 404, reference conflicts 409, and authorization/Leaf/database failures 503.
+
+### Management readback, references and concurrency
+
+Management details include body fields, string `spuId`/`shopId`, boolean `published`, string `totalStock`, basic snapshots `{attrId,name,value}` and axis snapshots `{attrId,source,name,values}`. Management SKUs contain `skuId`, ID-keyed `specs`, yuan `price`/nullable `marketPrice`, string `priceFen`/nullable `marketPriceFen`, and integer `stock`. Fen and aggregate stock use strings to preserve JavaScript integer precision. New fields can be null on legacy records; ownership is not guessed. For legacy products with known shop ownership, management GET/PUT returns 409 if either `basic_attributes` or `sales_attributes` snapshot is missing, requiring explicit operator migration. Snapshot/SKU specification key or allowed-value mismatches also return 409. Attribute IDs are never guessed and old specifications are never silently discarded. Public details retain legacy yuan prices and name-keyed specifications. Existing public-detail DTOs, yuan prices and paths remain compatible; newly published products are readable there. Main images map to `images.main`, ordered carousels to `images.thumbnails`, rich text to `description`, and `detail_images` stays empty rather than being inferred from rich text; public SKU `specs` retain attribute-name keys.
+
+Writes acquire global catalog then shop locks in fixed order within a MySQL transaction. Creation and edits to published products require both categories/all ancestors and any supplied brand to be enabled. Unpublished products may retain disabled categories/brands if they still exist with correct ownership/associations, and remain unpublished. Brands are optional and must be directly associated with the selected platform category when supplied. Product, SKUs, attribute snapshots/references and operator audits commit together; audit failure rolls back. Product-referenced brands, platform attributes and shop sales attributes cannot be deleted (409). Catalog edits preserve existing snapshots; later full product edits revalidate against the current catalog. Shared locking coordinates publication with category disabling.
+
+### Migrations, allocation and scope
+
+Flyway V10 adds selling points, brand/sort, total stock, attribute snapshots/references, expanded text/legacy yuan capacity and exact fen columns. New legacy fields remain nullable without invented ownership or fen values. V11 adds platform boolean `required` (stored as `required_flag`), default false, true only for basic attributes. This supplemental marker implements the source's important attributes independently of searchability; omission in a full PUT resets it to false.
+
+[09-init-product-publication-leaf.sh](../../../scripts/mysql/init/09-init-product-publication-leaf.sh), enabled by `PRODUCT_CATALOG_ENABLED=true`, initializes `product_spu`/`product_sku` from existing maximum ID+1, minimum 6000000/7000000 and step 1000, preserving higher watermarks. Existing installations must stop all product writers and Leaf, initialize 06→08→09, and restart without retaining Leaf's cached segments. No sample products or grants are created.
+
+SPU aggregate minimum prices, search management pagination, separate quick edits, violation review/re-listing applications, deletion/standalone publication-state endpoints, frontend and image uploads remain outside this increment. Management lists still belong to `/mall4cloud_search/m/search/page`; no `/spu/page` is added. See [test instructions](../../../tests/README.en.md).
 
 ## Interface design records
 
