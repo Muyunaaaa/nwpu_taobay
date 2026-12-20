@@ -89,6 +89,8 @@ Flyway [V3](src/main/resources/db/migration/V3__create_area.sql) 创建 MySQL �
 
 [V8](src/main/resources/db/migration/V8__retire_duplicate_zone_aliases.sql) 停用廊坊、淮安、扬州、宿州、济南、烟台、济宁、周口的 8 个重复简称，沿用 `411671` 显示[周口临港开发区](https://zklgkfq.zhoukou.gov.cn/)。默认可见 3,445 条，含暂不支持的台湾省。
 
+[V9](src/main/resources/db/migration/V9__require_visible_area_names.sql) 名称至少要包含一个不属于空白、控制符或格式符的字符。升级时，纯空白或仅含上述字符的记录保留原主键和编码，名称改为 `待核实-地区编码`。所有以 `待核实-` 开头的记录都会停用，连同下级一起隐藏。核实并改正名称后才能恢复可见。
+
 - 内部主键 `id` 和父键 `parent_id` 负责关联。对外的 `id` 使用 `area_code`，`pid` 使用父级的 `area_code`，省级父键在库中为 NULL。父级必须比子级高一级。
 - 通过新版本迁移或受控数据库事务维护数据。先写父级再写子级，核对编码和同级名称后提交。保留旧主键与编码，停用时设 `status='DISABLED'`。暂不支持时设 `UNSUPPORTED`，该项可见且带提示。两种状态都隐藏整棵下级目录。恢复 `ACTIVE` 前应先核实并补齐下级数据。
 - 各实例的两个接口共享本地缓存。首次查询及默认 5 分钟过期后的下一次查询读取 MySQL。环境变量 `AREA_CACHE_TTL` 支持 ISO 8601 时长，如 `PT1M`，`PT0S` 表示不缓存成功结果。

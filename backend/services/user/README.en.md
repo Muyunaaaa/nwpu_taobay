@@ -81,6 +81,8 @@ Flyway [V3](src/main/resources/db/migration/V3__create_area.sql) creates the MyS
 
 [V8](src/main/resources/db/migration/V8__retire_duplicate_zone_aliases.sql) retires eight duplicate aliases in Langfang, Huai’an, Yangzhou, Suzhou (Anhui), Jinan, Yantai, Jining and Zhoukou. [Zhoukou Lingang Development Zone](https://zklgkfq.zhoukou.gov.cn/) retains storefront ID `411671`. The default list has 3,445 visible rows, including the unsupported Taiwan entry.
 
+[V9](src/main/resources/db/migration/V9__require_visible_area_names.sql) requires at least one character outside whitespace, control and format characters. On upgrade, rows that fail this check retain their IDs and codes and receive the name `待核实-<area_code>`. All rows with the `待核实-` prefix are disabled, hiding their descendants too. Verify and correct the name before making the row visible again.
+
 - Internal keys `id` and `parent_id` define relationships. Public `id` is the `area_code`, and `pid` is the parent's `area_code`. Provincial rows have a NULL parent. Parents must be exactly one level above their children.
 - Apply changes in a new migration or controlled database transaction. Insert parents first and check codes and sibling names before committing. Preserve old keys and codes. Use `DISABLED` to hide a row or `UNSUPPORTED` to keep it visible with a message. Both hide all descendants. Verify and complete the child data before restoring `ACTIVE`.
 - Both endpoints share a local cache per instance. The first request and the next request after expiry read MySQL. The default lifetime is five minutes. Set `AREA_CACHE_TTL` to an ISO 8601 duration such as `PT1M`, or `PT0S` to disable caching successful results.

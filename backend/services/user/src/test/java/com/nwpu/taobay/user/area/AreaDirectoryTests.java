@@ -79,6 +79,28 @@ class AreaDirectoryTests {
     }
 
     @Test
+    void rejectsBlankAreaNamesOnInsertAndUpdate() {
+        for (String name : List.of("\t", "\n", "\u3000", "\u00a0", "\u200b", " \t\r\n\u3000")) {
+            assertThatThrownBy(() -> jdbc.update("""
+                    INSERT INTO area (id, parent_id, area_code, name, area_level)
+                    VALUES (999, 610100, '999999', ?, 3)
+                    """, name)).isInstanceOf(DataAccessException.class).hasMessageContaining("ck_area_visible_name");
+            assertThatThrownBy(() -> jdbc.update("UPDATE area SET name = ? WHERE id = 610100", name))
+                    .isInstanceOf(DataAccessException.class).hasMessageContaining("ck_area_visible_name");
+        }
+    }
+
+    @Test
+    void requiresARealNameBeforeRestoringAQuarantinedArea() {
+        jdbc.update("UPDATE area SET name = '待核实-610100', status = 'DISABLED' WHERE id = 610100");
+        for (String status : List.of("ACTIVE", "UNSUPPORTED")) {
+            assertThatThrownBy(() -> jdbc.update("UPDATE area SET status = ? WHERE id = 610100", status))
+                    .isInstanceOf(DataAccessException.class).hasMessageContaining("ck_area_visible_name");
+        }
+        assertThat(jdbc.update("UPDATE area SET name = '西安市', status = 'ACTIVE' WHERE id = 610100")).isOne();
+    }
+
+    @Test
     void rejectsPaddedStatusesIncludingUpdatesToExistingParents() {
         for (String status : List.of("ACTIVE ", "UNSUPPORTED  ", "DISABLED ")) {
             assertThatThrownBy(() -> jdbc.update("UPDATE area SET status = ? WHERE area_code = '610000'", status))
