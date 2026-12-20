@@ -68,3 +68,7 @@ Leaf 镜像在构建阶段下载上游提交 `86a6441d263497b9f9ee321de13422b9c6
 本地映射：Redis `127.0.0.1:6379`、Leaf `127.0.0.1:9115`。Redis 使用 AOF 且每次写入同步落盘，数据保存在独立卷中，普通 `down` 不删除该卷。不要用 `down -v` 清理正在使用的验证码数据。此配置面向本地开发，Redis 没有对外认证；线上应另行配置私网、认证/TLS及备份策略。
 
 普通部署未启用短信发送器时，发送返回 503。用本人手机号验证完整注册请见[真实短信联调](live-sms.md)。服务健康不等于手机收信成功。
+
+## 商家账号基础（可选覆盖配置）
+
+`compose.multishop.yaml` 启用 multishop 的 `shop-db` 配置及独立数据库。配置 `MULTISHOP_DB_PASSWORD` 和 `LOGIN_SERVICE_TOKEN` 后，按[商家服务说明](../backend/services/multishop/README.md#商家员工账号基础shop-db)初始化已有 MySQL 数据卷并启动服务。该增量仅提供服务间凭据校验；商家登录、滑块验证、RBAC 和外部员工管理接口仍待接入，不会创建默认管理员。

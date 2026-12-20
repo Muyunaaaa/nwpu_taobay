@@ -65,3 +65,7 @@ The Leaf image downloads upstream commit `86a6441d263497b9f9ee321de13422b9c63f0c
 Local endpoints are Redis at `127.0.0.1:6379` and Leaf at `127.0.0.1:9115`. Redis uses AOF with synchronous writes and a dedicated volume retained by ordinary `down`. Do not use `down -v` to clean active verification-code data. This configuration is for local development and provides no external Redis authentication. Production needs separate private networking, authentication/TLS and backup configuration.
 
 The default deployment has no active sender (503). For an opt-in, single-recipient Aliyun live registration test, see [the runbook](live-sms.md). Healthy dependencies do not prove handset delivery.
+
+## Shop account foundation (optional override)
+
+`compose.multishop.yaml` enables the multishop `shop-db` profile and its independent database. Configure `MULTISHOP_DB_PASSWORD` and `LOGIN_SERVICE_TOKEN`, then follow the [shop service instructions](../backend/services/multishop/README.en.md#shop-staff-account-foundation-shop-db) to initialize an existing MySQL volume and start the service. This increment only provides internal credential verification; merchant login, slider verification, RBAC and external staff management endpoints remain pending. No default administrator is created.

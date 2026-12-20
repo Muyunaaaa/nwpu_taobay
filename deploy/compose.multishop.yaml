@@ -1,0 +1,13 @@
+services:
+  mysql:
+    environment:
+      MULTISHOP_DB_PASSWORD: "${MULTISHOP_DB_PASSWORD:?Set MULTISHOP_DB_PASSWORD}"
+  multishop:
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: shop-db
+      MULTISHOP_DB_URL: jdbc:mysql://mysql:3306/taobay_multishop
+      MULTISHOP_DB_PASSWORD: "${MULTISHOP_DB_PASSWORD:?Set MULTISHOP_DB_PASSWORD}"
+      LOGIN_SERVICE_TOKEN: "${LOGIN_SERVICE_TOKEN:?Set LOGIN_SERVICE_TOKEN}"
