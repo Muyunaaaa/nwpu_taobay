@@ -69,7 +69,7 @@ public class ShopAccounts {
         String hash = password == null ? null : passwords.encode(password);
         jdbc.update("""
                 UPDATE shop_staff_account a JOIN shop_staff s ON s.staff_id = a.staff_id
-                SET a.username = ?, a.password_hash = COALESCE(?, a.password_hash), a.status = ?
+                SET a.username = ?, a.password_hash = COALESCE(?, a.password_hash), a.status = ?, a.credential_version = a.credential_version + 1
                 WHERE s.shop_id = ? AND s.staff_id = ?
                 """, username, hash, status, shopId, staffId);
         audit(actorId, shopId, staffId, "UPDATE_ACCOUNT",
@@ -87,11 +87,11 @@ public class ShopAccounts {
     public Optional<Identity> verifyPassword(String username, String password) {
         if (!validAccountText(username) || !validAccountText(password)) return Optional.empty();
         var rows = jdbc.query("""
-                SELECT a.staff_id, s.shop_id, a.password_hash, a.status
+                SELECT a.staff_id, s.shop_id, a.password_hash, a.status, a.credential_version
                 FROM shop_staff_account a JOIN shop_staff s ON s.staff_id = a.staff_id
                 WHERE a.username = ?
                 """, (row, index) -> new StoredAccount(row.getLong("staff_id"), row.getLong("shop_id"),
-                row.getString("password_hash"), row.getInt("status")), username);
+                row.getString("password_hash"), row.getInt("status"), row.getLong("credential_version")), username);
         if (rows.isEmpty()) {
             passwords.matches(password, missingAccountHash);
             return Optional.empty();
@@ -99,8 +99,18 @@ public class ShopAccounts {
         var account = rows.get(0);
         boolean matches = passwords.matches(password, account.hash());
         return matches && account.status() == 1
-                ? Optional.of(new Identity(Long.toString(account.staffId()), Long.toString(account.shopId())))
+                ? activeIdentity(account.staffId(), account.shopId(), account.version())
                 : Optional.empty();
+    }
+
+    public Optional<Identity> activeIdentity(long staffId, long shopId, long version) {
+        return jdbc.query("""
+                SELECT a.staff_id, s.shop_id, a.credential_version
+                FROM shop_staff_account a JOIN shop_staff s ON s.staff_id = a.staff_id
+                WHERE a.staff_id = ? AND s.shop_id = ? AND a.status = 1 AND a.credential_version = ?
+                """, (row, index) -> new Identity(Long.toString(row.getLong("staff_id")),
+                Long.toString(row.getLong("shop_id")), Long.toString(row.getLong("credential_version"))),
+                staffId, shopId, version).stream().findFirst();
     }
 
     public static boolean validAccountText(String text) {
@@ -130,9 +140,9 @@ public class ShopAccounts {
                 """, UUID.randomUUID().toString(), shopId, staffId, actorId, action, content);
     }
 
-    public record Identity(String staffId, String shopId) { }
+    public record Identity(String staffId, String shopId, String credentialVersion) { }
 
-    private record StoredAccount(long staffId, long shopId, String hash, int status) {
+    private record StoredAccount(long staffId, long shopId, String hash, int status, long version) {
         @Override public String toString() { return "StoredAccount[redacted]"; }
     }
 }

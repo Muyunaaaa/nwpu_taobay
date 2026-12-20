@@ -11,6 +11,7 @@ Run commands from the repository root. Development and deployment helpers are do
 | `backend/services/<service>/src/test/java/` | Service-level Java tests | Maven; auth/user database and code tests also need Docker |
 | `backend/gateway/src/test/java/` | Gateway health and routing tests | Maven |
 | `tests/scripts/registration/` | Registration script regression tests | PowerShell 5.1/7; stubbed Docker, no network or secrets |
+| `tests/integration/merchant/` | Real merchant login acceptance | Python 3; isolated merchant login stack with dedicated test labels |
 | `tests/integration/registration/` | Real registration infrastructure checks | Python 3 and deployed dependencies |
 | `tests/manual/registration/` | Real-phone registration acceptance | Interactive, potentially billable; excluded from automated CI |
 
@@ -39,3 +40,20 @@ Against an isolated registration test stack, set `REGISTRATION_SERVICE_TOKEN` an
 ## Manual live SMS acceptance
 
 After following the [runbook](../deploy/live-sms.md), run `./tests/manual/registration/test-live-registration.ps1`. It requests confirmation before a potentially billable send and prompts for the code received on the phone. Use `-SkipSend` to register using an already-issued Taobay code. Never include this manual script in automatic CI.
+
+## Merchant login integration acceptance
+
+`tests/integration/merchant/merchant-login.py` uses real auth, multishop, MySQL, Redis and gateway services to verify the design §3.4.1 sequence: password verification → slider → login. Coverage includes rejecting both challenge tickets as sessions, real image generation and slider validation, ticket replay, refresh/logout, auditing, five-failure lockout, live account disablement and credential-version invalidation, and rejection of merchant tokens by member-profile APIs.
+
+The script requires an explicitly labelled disposable stack: the Compose project must be named `taobay-ci-*` or `taobay-test-*`; mysql, redis, auth and gateway containers must have `io.taobay.integration-test=true` and matching Compose project/service labels. HTTP addresses must match the selected containers' loopback published ports. For Podman host networking, explicitly set `SERVER_ADDRESS=127.0.0.1` and matching `SERVER_PORT` values. All checks run before data access. A successful track is constructed from private generation data inside the isolated Redis container; no application bypass is added and no answer or token is printed. Random staff/shop identifiers isolate fixture rows; cleanup removes only this run's rows and cache keys. Do not add these test labels to shared development databases.
+
+Start `compose.yaml`, `compose.registration.yaml`, `compose.multishop.yaml` and a test-only override with labels and dedicated volumes, then run:
+
+```sh
+python3 tests/integration/merchant/merchant-login.py \
+  --project taobay-test-example \
+  --mysql-container <mysql-container> --redis-container <redis-container> \
+  --auth-container <auth-container> --gateway-container <gateway-container>
+```
+
+Add `--engine podman` for Podman; use `--auth-url` and `--gateway-url` for custom ports, and `--redis-port` for the Redis port inside its container. CI generates a dedicated project, volumes and temporary passwords, runs this acceptance check, and removes its dedicated volumes afterwards. No SMS provider is needed, and no SMS or payment request is sent.

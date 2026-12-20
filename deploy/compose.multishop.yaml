@@ -3,6 +3,12 @@ services:
     environment:
       MULTISHOP_DB_PASSWORD: "${MULTISHOP_DB_PASSWORD:?Set MULTISHOP_DB_PASSWORD}"
   multishop:
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:9103/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
     depends_on:
       mysql:
         condition: service_healthy
@@ -11,3 +17,10 @@ services:
       MULTISHOP_DB_URL: jdbc:mysql://mysql:3306/taobay_multishop
       MULTISHOP_DB_PASSWORD: "${MULTISHOP_DB_PASSWORD:?Set MULTISHOP_DB_PASSWORD}"
       LOGIN_SERVICE_TOKEN: "${LOGIN_SERVICE_TOKEN:?Set LOGIN_SERVICE_TOKEN}"
+  auth:
+    depends_on:
+      multishop:
+        condition: service_healthy
+    environment:
+      MULTISHOP_URL: http://multishop:9103
+  # Apply after compose.registration.yaml to reuse its Redis and auth health check.
