@@ -4,7 +4,7 @@
 
 职责：注册、个人资料、地区和收货地址。登录由 auth 提供；积分接口待补充设计。
 
-设计接口前缀为 `/mall4cloud_user`。已实现注册、本人会员基础详情和省市区查询。收货地址管理待实现。
+设计接口前缀为 `/mall4cloud_user`。已实现注册、本人会员基础详情、省市区查询和本人收货地址列表。单条地址查询及增删改待实现。
 
 - IDEA 入口：`com.nwpu.taobay.user.UserApplication`。
 - 默认端口：9105；可通过 `SERVER_PORT` 修改。
@@ -63,12 +63,20 @@ Flyway 迁移创建会员账号表，保存会员 ID、唯一手机号、BCrypt 
 | `GET /actuator/health`，`POST /mall4cloud_user/ua/user/register` | 无需登录；注册仍执行原有格式、协议和验证码校验 |
 | `GET /mall4cloud_user/area/list`、`GET /mall4cloud_user/area/list_by_pid` | 公开只读，支持全量及按父级查询 |
 | `POST /internal/member-credentials/verify` | 服务密钥验证，保持原有规则，网关不转发 |
-| `/mall4cloud_user/a/**`、`/mall4cloud_user/user_addr` 及其子路径 | 必须验证消费者会话；本轮仅实现上述本人详情接口 |
+| `/mall4cloud_user/a/**`、`/mall4cloud_user/user_addr` 及其子路径 | 必须验证消费者会话，已实现本人详情和收货地址列表 |
 | 其他路径（包含商户 `/m/**`、平台 `/p/**`） | 默认拒绝；消费者令牌不授予商户或平台权限 |
 
 缺少、伪造、过期、已刷新或已退出的令牌返回 401；当前账号已禁用或删除也返回 401。有效消费者访问未授权路径返回 403。auth、Redis、服务认证配置或会员数据库故障返回 503，不能跳过校验。`AUTH_URL` 默认为 `http://localhost:9101`，`LOGIN_SERVICE_TOKEN` 复用 auth/user 已有的独立登录服务密钥（至少 32 字符），Feign 连接/读取超时为 2/3 秒，不自动重试或记录请求正文。直连 user 也执行相同规则；网关继续负责路由。
 
-这是消费者本人数据边界的增量，不替代设计中的完整 RBAC、按钮权限或其他业务服务授权。地址接口仍待实现，后续必须按已验证会员 ID 校验每条地址的归属。`MemberAuthorizationTests` 使用真实 MySQL 与 auth HTTP 测试服务验证两名会员隔离、伪造身份头、禁用/删除账号、默认拒绝和依赖故障。真实 auth/user/网关联调见 [tests](../../../tests/README.md)。
+这是消费者本人数据边界的增量，不替代设计中的完整 RBAC、按钮权限或其他业务服务授权。`MemberAuthorizationTests` 使用真实 MySQL 与 auth HTTP 测试服务验证两名会员隔离、伪造身份头、禁用/删除账号、默认拒绝和依赖故障。真实 auth/user/网关联调见 [tests](../../../tests/README.md)。
+
+### 本人收货地址列表（#48）
+
+`GET /mall4cloud_user/user_addr/list` 使用上述会员会话。只按已验证的会员 ID 查询，忽略外部身份头。任何查询参数返回 400。成功时返回按地址 ID 数值降序排列的数组，无地址返回 `[]`。响应禁止缓存，数据库读取失败返回 503。
+
+- 每条地址返回字符串 `addressId`、`recipient`、`phone`、`detail`，省市区编码和名称 `provinceId`、`provinceName`、`cityId`、`cityName`、`districtId`、`districtName`，以及布尔值 `supported`。
+- [V11](src/main/resources/db/migration/V11__create_member_address.sql) 新建空表 `member_address`，关联会员和三级地区的内部主键。查询沿父级关联返回当前地区名称和六位编码。任一级停用或暂不支持时保留已存地址，返回 `supported=false`，供用户重新选择地区。
+- [设计第 46 页](../../../docs/网上商城系统--概要设计说明书.pdf#page=46)要求展示联系人、电话与收货地址，[需求 §3.3.9](../../../docs/网上商城系统--软件需求规格说明书.pdf#page=28)使用收货地址 ID。HTTP 方法、字段和排序为补充实现约定。
 
 ### 省市区查询
 
