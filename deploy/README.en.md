@@ -50,7 +50,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.r
 docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.registration.yaml down
 ```
 
-An existing MySQL volume will not rerun initialization scripts. Before enabling Leaf for the first time, stop user and any other process writing member accounts, start MySQL with `LEAF_DB_PASSWORD`, and explicitly initialize Leaf:
+An existing MySQL volume will not rerun initialization scripts. Before enabling Leaf for the first time or upgrading to support address creation, stop user, Leaf and all other member and address writers, start MySQL with `LEAF_DB_PASSWORD`, and explicitly initialize Leaf:
 
 ```powershell
 docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.registration.yaml stop user leaf
@@ -58,7 +58,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.r
 docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.registration.yaml exec -T mysql bash /docker-entrypoint-initdb.d/02-create-leaf.sh
 ```
 
-Then use the full startup command above. The script creates `taobay_leaf`, a `leaf_app` account restricted to SELECT/UPDATE on the allocation table, and the initial `member` segment. The first ID is at least 1000000 and higher than the largest existing member ID at initialization. Existing segments are never reset. The initial offset and step of 1000 are local implementation parameters, not values mandated by the PDFs. Rerunning does not change an existing database account's password; retain its original password. Backups must restore member data and Leaf allocation state together, with the allocation watermark above all issued IDs. Never delete the allocation table or reset `max_id`.
+Then use the full startup command above to restart Leaf and user. The script creates `taobay_leaf`, a `leaf_app` account restricted to SELECT/UPDATE on the allocation table, and independent `member` and `member_address` segments. The first ID is at least 1000000 and higher than the largest existing ID in the corresponding table. Reruns preserve the member segment and never lower the address watermark. The initial offset and step of 1000 are local implementation parameters, not values mandated by the PDFs. Rerunning does not change an existing database account's password; retain its original password. Backups must restore member and address data and Leaf allocation state together, with the allocation watermark above all issued IDs. Never delete the allocation table or reset `max_id`.
 
 The Leaf image downloads upstream commit `86a6441d263497b9f9ee321de13422b9c63f0c06`, verifies the archive SHA-256, and compiles the unchanged `leaf-core` segment implementation and required types. The upstream license and provenance are included. Taobay supplies only a Java 17/Spring Boot 3.5 HTTP and connection-pool adapter, preserving `GET /api/segment/get/{key}`. It implements no replacement ID algorithm and enables no Snowflake/ZooKeeper components. This is a separate deployment build outside the backend Maven reactor; build it with `docker compose ... build leaf`. First builds require GitHub and Maven Central access.
 

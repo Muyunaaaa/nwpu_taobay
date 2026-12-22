@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-Registration, personal profiles, regions and shipping addresses. Registration, the member's own basic profile, region queries and the member's shipping address list are implemented. Individual address lookup and writes are pending. Login belongs to auth. Points interfaces need further design.
+Registration, personal profiles, regions and shipping addresses. Registration, the member's own basic profile, region queries, address listing and creation are implemented. Individual lookup, editing and deletion ship separately. Login belongs to auth. Points interfaces need further design.
 
 - Entry point in IDEA: `com.nwpu.taobay.user.UserApplication`.
 - Default port: 9105 (override with SERVER_PORT).
@@ -55,12 +55,24 @@ The original table spells the path `/mall4cloud_user/a/user//ma/user_detail_info
 | `GET /actuator/health`, `POST /mall4cloud_user/ua/user/register` | No login required; registration retains its validation, agreement and code checks |
 | `GET /mall4cloud_user/area/list`, `GET /mall4cloud_user/area/list_by_pid` | Public read-only lists of all areas or direct children |
 | `POST /internal/member-credentials/verify` | Existing service-secret check; never routed by the gateway |
-| `/mall4cloud_user/a/**`, `/mall4cloud_user/user_addr` and descendants | Require a verified shopper session for the member's profile and shipping address list |
+| `/mall4cloud_user/a/**`, `/mall4cloud_user/user_addr` and descendants | Require a verified shopper session for the member's profile and shipping addresses |
 | All other paths, including merchant `/m/**` and platform `/p/**` | Denied by default; shopper tokens confer no merchant/platform permissions |
 
 Missing, forged, expired, rotated or logged-out tokens return 401, as do disabled or deleted accounts. Valid shoppers accessing unauthorized paths receive 403. Auth, Redis, service-authentication configuration or member-database failures return 503 without bypassing validation. `AUTH_URL` defaults to `http://localhost:9101`. `LOGIN_SERVICE_TOKEN` reuses the existing independent auth/user login secret of at least 32 characters. Feign uses 2/3-second connect/read timeouts without retries or request-body logging. Direct user requests enforce the same rules; the gateway continues to route requests.
 
 This increment establishes ownership for shopper self data, not complete RBAC, button permissions or authorization across other services. `MemberAuthorizationTests` uses real MySQL and an auth HTTP fixture for two-member isolation, identity-header forgery, disabled/deleted accounts, default denial and dependency failures. See [project tests](../../../tests/README.en.md) for real auth/user/gateway verification.
+
+### Create a shipping address (#50, translation of the Chinese README)
+
+`POST /mall4cloud_user/user_addr` uses the verified member session above. No query parameters are allowed. Send exactly four string fields as `application/json`:
+
+```json
+{"recipient":"王小明","phone":"13800000001","districtId":"610116","detail":"测试路一号"}
+```
+
+- Recipient and detail allow up to 64 and 255 Unicode code points respectively after trimming. Blank text, control characters and line breaks are rejected. The phone contains 7–15 digits with an optional leading `+`. Use a six-digit district code from #47. The body cannot specify a province, city or member.
+- Success returns 201 and `{"addressId":"1000001"}` without caching. Invalid parameters or duplicate fields return 400, bodies over 8 KiB return 413, and unknown, non-district or unavailable paths return 422. Allocation and write failures return 503. Requests are not deduplicated; check #48 before retrying a lost response.
+- Uses V11 and `LEAF_URL` with the independent `member_address` segment. Follow the [deployment guide](../../../deploy/README.en.md) for existing volumes. The database hierarchy is checked before allocation and again on insert. Method, fields and response codes supplement the interface table.
 
 ### Member shipping address list (#48, translation of the Chinese README)
 

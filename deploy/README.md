@@ -53,7 +53,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.r
 docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.registration.yaml down
 ```
 
-已有 MySQL 数据卷不会重新运行初始化脚本。首次启用 Leaf 时，应先停止 user 及任何写入会员表的进程，再启用包含 `LEAF_DB_PASSWORD` 的 MySQL 配置并显式初始化：
+已有 MySQL 数据卷不会重新运行初始化脚本。首次启用 Leaf 或升级到支持新增收货地址的版本时，先停止 user、Leaf 及其他会员和地址写入进程，再启用包含 `LEAF_DB_PASSWORD` 的 MySQL 配置并显式初始化：
 
 ```powershell
 docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.registration.yaml stop user leaf
@@ -61,7 +61,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.r
 docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.registration.yaml exec -T mysql bash /docker-entrypoint-initdb.d/02-create-leaf.sh
 ```
 
-然后执行上面的完整启动命令。脚本创建 `taobay_leaf`、仅有号段表 SELECT/UPDATE 权限的 `leaf_app`，并首次建立 `member` 号段。初始 ID 至少为 1000000，且高于当时已有的最大会员 ID；已有号段不会重置。起点和初始步长 1000 是本地实现参数，并非 PDF 指定数值。已有数据库账号的密码不会因重复执行脚本而改变，沿用其原密码。恢复备份时必须一起恢复会员数据与 Leaf 号段水位，并确保水位高于已发放 ID；不要删除号段表或重置其 `max_id`。
+然后执行上面的完整启动命令，重启 Leaf 和 user。脚本创建 `taobay_leaf`、仅有号段表 SELECT/UPDATE 权限的 `leaf_app`，并建立独立的 `member` 和 `member_address` 号段。初始 ID 至少为 1000000，且高于对应表已有的最大 ID。重跑时不修改已有会员号段，地址号段水位只升不降。起点和初始步长 1000 是本地实现参数，并非 PDF 指定数值。已有数据库账号的密码不会因重复执行脚本而改变，沿用其原密码。恢复备份时必须一起恢复会员、地址数据与 Leaf 号段水位，并确保水位高于已发放 ID；不要删除号段表或重置其 `max_id`。
 
 Leaf 镜像在构建阶段下载上游提交 `86a6441d263497b9f9ee321de13422b9c63f0c06`，验证归档 SHA-256，编译未经修改的 `leaf-core` 号段实现及必要类型；附带上游许可证与来源记录。项目只补充 Java 17/Spring Boot 3.5 的 HTTP、连接池适配，保留 `GET /api/segment/get/{key}` 契约，不自行实现取号算法，也不启用 Snowflake/ZooKeeper。它是独立的部署构建，不属于 backend Maven reactor；用 `docker compose ... build leaf` 构建。首次构建需访问 GitHub 与 Maven Central。
 

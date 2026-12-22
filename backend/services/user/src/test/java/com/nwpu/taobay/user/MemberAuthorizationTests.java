@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nwpu.taobay.user.account.MemberAccounts;
 import com.nwpu.taobay.user.address.MemberAddresses;
 import com.nwpu.taobay.user.profile.MemberProfiles;
+import com.nwpu.taobay.user.registration.LeafClient;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -17,10 +18,13 @@ import org.springframework.http.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class MemberAuthorizationTests {
@@ -30,6 +34,9 @@ class MemberAuthorizationTests {
     private static final String FIRST = "a".repeat(32) + "." + "b".repeat(64);
     private static final String SECOND = "c".repeat(32) + "." + "d".repeat(64);
     private static final AtomicInteger calls = new AtomicInteger();
+    private static final String CREATE = "/mall4cloud_user/user_addr";
+    private static final String VALID = """
+            {"recipient":" 甲 ","phone":"13800000001","districtId":"610116","detail":"测试路一号"}""";
     private static volatile int authStatus = 200;
     private static volatile String authResponse;
     private static final HttpServer auth = startAuth();
@@ -37,6 +44,7 @@ class MemberAuthorizationTests {
     @Autowired MemberAccounts accounts;
     @Autowired JdbcTemplate jdbc;
     @Autowired ObjectMapper mapper;
+    @MockitoBean LeafClient leaf;
     @MockitoSpyBean MemberAddresses addresses;
     @MockitoSpyBean MemberProfiles profiles;
 
@@ -64,6 +72,86 @@ class MemberAuthorizationTests {
 
     @AfterAll
     static void stop() { auth.stop(0); }
+
+    @Test
+    void createsOnlyForTheVerifiedMemberAndReturnsAStringId() throws Exception {
+        when(leaf.nextId("member_address")).thenReturn("9007199254740993");
+        var response = create(CREATE, VALID, FIRST);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(response.getHeaders().getCacheControl()).contains("no-store");
+        assertThat(response.getBody()).isEqualTo("{\"addressId\":\"9007199254740993\"}");
+        var saved = mapper.readTree(get(ADDRESSES, FIRST).getBody()).get(0);
+        assertThat(saved.path("addressId").textValue()).isEqualTo("9007199254740993");
+        assertThat(saved.path("recipient").textValue()).isEqualTo("甲");
+        assertThat(saved.path("detail").textValue()).isEqualTo("测试路一号");
+        assertThat(saved.path("phone").textValue()).isEqualTo("13800000001");
+        assertThat(saved.path("districtId").textValue()).isEqualTo("610116");
+        assertThat(get(ADDRESSES, SECOND).getBody()).isEqualTo("[]");
+    }
+
+    @Test
+    void rejectsInvalidCreationBeforeAllocatingAnId() {
+        assertThat(create(CREATE, VALID, null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(create(CREATE + "?memberId=10072", VALID, FIRST).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        for (String body : new String[]{"null", "{}", VALID + "{}", VALID.replace("甲", "\u200b"),
+                VALID.replace("甲", "甲".repeat(65)), VALID.replace("测试路一号", "路".repeat(256)),
+                VALID.replace("13800000001", "not-a-phone"), VALID.replace("\"610116\"", "610116"),
+                VALID.replace("{", "{\"memberId\":\"10072\","), VALID.replace("{", "{\"detail\":\"extra\",")}) {
+            assertThat(create(CREATE, body, FIRST).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        }
+        assertThat(create(CREATE, VALID.replace("甲", "a".repeat(8192)), FIRST).getStatusCode())
+                .isEqualTo(HttpStatus.PAYLOAD_TOO_LARGE);
+        for (String code : new String[]{"610100", "710000", "999999", "320611"}) {
+            assertThat(create(CREATE, VALID.replace("610116", code), FIRST).getStatusCode())
+                    .isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        }
+        verifyNoInteractions(leaf);
+        assertThat(get(ADDRESSES, FIRST).getBody()).isEqualTo("[]");
+    }
+
+    @Test
+    void rechecksParentStatusAfterAllocation() {
+        when(leaf.nextId("member_address")).thenAnswer(call -> {
+            jdbc.update("UPDATE area SET status = 'UNSUPPORTED' WHERE id = 610100");
+            return "41";
+        });
+        try {
+            assertThat(create(CREATE, VALID, FIRST).getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+            assertThat(get(ADDRESSES, FIRST).getBody()).isEqualTo("[]");
+        } finally {
+            jdbc.update("UPDATE area SET status = 'ACTIVE' WHERE id = 610100");
+        }
+    }
+
+    @Test
+    void refusesToSaveIfTheAccountWasDisabledDuringAllocation() {
+        when(leaf.nextId("member_address")).thenAnswer(call -> {
+            jdbc.update("UPDATE member_account SET status = 'DISABLED' WHERE id = 10071");
+            return "43";
+        });
+        assertThat(create(CREATE, VALID, FIRST).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM member_address WHERE member_id = 10071",
+                Integer.class)).isZero();
+    }
+
+    @Test
+    void rejectsBadLeafIdsAndNeverOverwritesAnExistingAddress() {
+        when(leaf.nextId("member_address")).thenReturn("0", "9223372036854775808", "42", "42");
+        assertThat(create(CREATE, VALID, FIRST).getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(create(CREATE, VALID, FIRST).getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(create(CREATE, VALID, FIRST).getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(create(CREATE, VALID, SECOND).getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(get(ADDRESSES, SECOND).getBody()).isEqualTo("[]");
+        assertThat(get(ADDRESSES, FIRST).getBody()).contains("\"addressId\":\"42\"");
+    }
+
+    private ResponseEntity<String> create(String path, String body, String token) {
+        var headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        if (token != null) headers.setBearerAuth(token);
+        headers.set("X-Member-Id", "10072");
+        return http.postForEntity(path, new HttpEntity<>(body, headers), String.class);
+    }
 
     @Test
     void missingOrMalformedTokensCannotBeReplacedByIdentityHeaders() {

@@ -4,7 +4,7 @@
 
 职责：注册、个人资料、地区和收货地址。登录由 auth 提供；积分接口待补充设计。
 
-设计接口前缀为 `/mall4cloud_user`。已实现注册、本人会员基础详情、省市区查询和本人收货地址列表。单条地址查询及增删改待实现。
+设计接口前缀为 `/mall4cloud_user`。已实现注册、本人会员基础详情、省市区查询、本人收货地址列表和新增地址。单条地址查询、修改和删除独立交付。
 
 - IDEA 入口：`com.nwpu.taobay.user.UserApplication`。
 - 默认端口：9105；可通过 `SERVER_PORT` 修改。
@@ -63,12 +63,24 @@ Flyway 迁移创建会员账号表，保存会员 ID、唯一手机号、BCrypt 
 | `GET /actuator/health`，`POST /mall4cloud_user/ua/user/register` | 无需登录；注册仍执行原有格式、协议和验证码校验 |
 | `GET /mall4cloud_user/area/list`、`GET /mall4cloud_user/area/list_by_pid` | 公开只读，支持全量及按父级查询 |
 | `POST /internal/member-credentials/verify` | 服务密钥验证，保持原有规则，网关不转发 |
-| `/mall4cloud_user/a/**`、`/mall4cloud_user/user_addr` 及其子路径 | 必须验证消费者会话，已实现本人详情和收货地址列表 |
+| `/mall4cloud_user/a/**`、`/mall4cloud_user/user_addr` 及其子路径 | 本人详情和收货地址接口必须验证消费者会话 |
 | 其他路径（包含商户 `/m/**`、平台 `/p/**`） | 默认拒绝；消费者令牌不授予商户或平台权限 |
 
 缺少、伪造、过期、已刷新或已退出的令牌返回 401；当前账号已禁用或删除也返回 401。有效消费者访问未授权路径返回 403。auth、Redis、服务认证配置或会员数据库故障返回 503，不能跳过校验。`AUTH_URL` 默认为 `http://localhost:9101`，`LOGIN_SERVICE_TOKEN` 复用 auth/user 已有的独立登录服务密钥（至少 32 字符），Feign 连接/读取超时为 2/3 秒，不自动重试或记录请求正文。直连 user 也执行相同规则；网关继续负责路由。
 
 这是消费者本人数据边界的增量，不替代设计中的完整 RBAC、按钮权限或其他业务服务授权。`MemberAuthorizationTests` 使用真实 MySQL 与 auth HTTP 测试服务验证两名会员隔离、伪造身份头、禁用/删除账号、默认拒绝和依赖故障。真实 auth/user/网关联调见 [tests](../../../tests/README.md)。
+
+### 新增本人收货地址（#50）
+
+`POST /mall4cloud_user/user_addr` 使用上述会员会话，不接受查询参数。仅允许以下四个字符串字段，使用 `application/json`：
+
+```json
+{"recipient":"王小明","phone":"13800000001","districtId":"610116","detail":"测试路一号"}
+```
+
+- 收件人和详细地址去除首尾空白后分别最多 64 和 255 个 Unicode 码点，禁止空白内容、控制符和换行。电话为 7–15 位数字，可带前缀 `+`。区县使用 #47 返回的六位编码，省市和会员身份不从请求体读取。
+- 成功返回 201 和 `{"addressId":"1000001"}`，禁止缓存。参数错误或重复字段返回 400，请求体超过 8 KiB 返回 413。非三级地区、未知地区或任一级不可用返回 422。取号和写入故障返回 503。请求不自动去重，响应丢失时先查询 #48 再决定是否重试。
+- 复用 V11 和 `LEAF_URL`，独立使用 `member_address` 号段。旧库先按[部署说明](../../../deploy/README.md)初始化号段。取号前和保存时均以数据库当前地区状态为准。方法、字段和返回码是对接口表的补充约定。
 
 ### 本人收货地址列表（#48）
 
