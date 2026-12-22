@@ -32,6 +32,28 @@ public class MemberAddressController {
                 .body(addresses.list(Long.parseLong(principal.getName())));
     }
 
+    @GetMapping("/mall4cloud_user/user_addr")
+    public ResponseEntity<MemberAddresses.Address> detail(
+            @AuthenticationPrincipal OAuth2AuthenticatedPrincipal principal, HttpServletRequest request) {
+        long addressId = requireAddressId(request);
+        var address = addresses.find(Long.parseLong(principal.getName()), addressId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Address not found"));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(address);
+    }
+
+    private static long requireAddressId(HttpServletRequest request) {
+        String[] values = request.getParameterValues("addressId");
+        if (request.getParameterMap().size() != 1 || values == null || values.length != 1
+                || !values[0].matches("[1-9][0-9]{0,18}")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expected one positive addressId");
+        }
+        try {
+            return Long.parseLong(values[0]);
+        } catch (NumberFormatException overflow) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "addressId out of range");
+        }
+    }
+
     @ExceptionHandler(DataAccessException.class)
     ProblemDetail unavailable() {
         return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, "收货地址暂时不可用");

@@ -1,20 +1,15 @@
 package com.nwpu.taobay.user.address;
 
 import java.util.List;
+import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
 
 @Service
 public class MemberAddresses {
-    private final JdbcTemplate jdbc;
-
-    public MemberAddresses(JdbcTemplate jdbc) {
-        this.jdbc = jdbc;
-    }
-
-    public List<Address> list(long memberId) {
-        // Keep saved addresses visible even when a parent is no longer selectable.
-        return jdbc.query("""
+    // Keep saved addresses visible even when a parent is no longer selectable.
+    private static final String OWNED_ADDRESSES = """
                 SELECT a.id, a.recipient, a.phone, a.detail,
                        p.area_code AS province_code, p.name AS province_name,
                        c.area_code AS city_code, c.name AS city_name,
@@ -25,11 +20,25 @@ public class MemberAddresses {
                 JOIN area c ON c.id = d.parent_id
                 JOIN area p ON p.id = c.parent_id
                 WHERE a.member_id = ?
-                ORDER BY a.id DESC
-                """, (row, index) -> new Address(row.getString("id"), row.getString("recipient"),
+                """;
+    private static final RowMapper<Address> ADDRESS = (row, index) ->
+            new Address(row.getString("id"), row.getString("recipient"),
                 row.getString("phone"), row.getString("province_code"), row.getString("province_name"),
                 row.getString("city_code"), row.getString("city_name"), row.getString("district_code"),
-                row.getString("district_name"), row.getString("detail"), row.getBoolean("supported")), memberId);
+                row.getString("district_name"), row.getString("detail"), row.getBoolean("supported"));
+
+    private final JdbcTemplate jdbc;
+
+    public MemberAddresses(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    public List<Address> list(long memberId) {
+        return jdbc.query(OWNED_ADDRESSES + "ORDER BY a.id DESC", ADDRESS, memberId);
+    }
+
+    public Optional<Address> find(long memberId, long addressId) {
+        return jdbc.query(OWNED_ADDRESSES + "AND a.id = ?", ADDRESS, memberId, addressId).stream().findFirst();
     }
 
     public record Address(String addressId, String recipient, String phone, String provinceId, String provinceName,
