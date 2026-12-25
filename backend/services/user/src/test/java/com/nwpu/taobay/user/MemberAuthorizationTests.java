@@ -25,7 +25,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class MemberAuthorizationTests {
     private static final String PROFILE = "/mall4cloud_user/a/user/ma/user_detail_info";
-    private static final String ADDRESSES = "/mall4cloud_user/user_addr/list";
+    private static final String ADDRESS = "/mall4cloud_user/user_addr";
+    private static final String ADDRESSES = ADDRESS + "/list";
     private static final String SERVICE_TOKEN = "independent-member-session-service-token-32chars";
     private static final String FIRST = "a".repeat(32) + "." + "b".repeat(64);
     private static final String SECOND = "c".repeat(32) + "." + "d".repeat(64);
@@ -111,6 +112,43 @@ class MemberAuthorizationTests {
     }
 
     @Test
+    void detailMatchesTheRequestedListEntryAndHidesOtherMembersAddresses() throws Exception {
+        jdbc.update("""
+                INSERT INTO member_address (id, member_id, recipient, phone, district_id, detail) VALUES
+                (9007199254740993, 10071, '甲', '13800000001', 610116, '测试路一号'),
+                (9007199254740994, 10071, '乙', '13800000002', 610116, '测试路二号')
+                """);
+        String path = ADDRESS + "?addressId=9007199254740993";
+        var detail = get(path, FIRST);
+        assertThat(detail.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(detail.getHeaders().getCacheControl()).contains("no-store");
+        var list = mapper.readTree(get(ADDRESSES, FIRST).getBody());
+        assertThat(mapper.readTree(detail.getBody())).isEqualTo(list.get(1));
+        assertThat(get(path, SECOND).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(get(ADDRESS + "?addressId=9223372036854775807", FIRST).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(get(path, null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void detailAcceptsOnlyOneCanonicalPositiveAddressId() {
+        for (String query : new String[]{"", "?addressId", "?addressId=", "?addressId=-1", "?addressId=0",
+                "?addressId=01", "?addressId=+1", "?addressId=1.0", "?addressId=9223372036854775808",
+                "?addressId=1&addressId=1", "?addressId=1&memberId=10072", "?id=1"}) {
+            assertThat(get(ADDRESS + query, FIRST).getStatusCode()).as(query).isEqualTo(HttpStatus.BAD_REQUEST);
+        }
+    }
+
+    @Test
+    void detailDistinguishesDatabaseFailureFromMissingAddress() {
+        org.mockito.Mockito.doThrow(new org.springframework.dao.DataAccessResourceFailureException("private details"))
+                .when(addresses).find(10071L, 40L);
+        var failure = get(ADDRESS + "?addressId=40", FIRST);
+        assertThat(failure.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(failure.getBody()).doesNotContain("private details");
+    }
+
+    @Test
     void emptyAddressListRequiresActiveSessionAndAcceptsNoSelectors() {
         assertThat(get(ADDRESSES, FIRST).getBody()).isEqualTo("[]");
         for (String query : new String[]{"?memberId=10072", "?userId=10072", "?addressId=20", "?extra="}) {
@@ -135,6 +173,7 @@ class MemberAuthorizationTests {
             var saved = mapper.readTree(get(ADDRESSES, FIRST).getBody()).get(0);
             assertThat(saved.path("addressId").asText()).isEqualTo("40");
             assertThat(saved.path("supported").booleanValue()).isFalse();
+            assertThat(mapper.readTree(get(ADDRESS + "?addressId=40", FIRST).getBody())).isEqualTo(saved);
         } finally {
             jdbc.update("UPDATE area SET status = 'ACTIVE' WHERE id = 610100");
         }
