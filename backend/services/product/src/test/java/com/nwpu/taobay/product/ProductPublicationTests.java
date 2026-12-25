@@ -14,6 +14,7 @@ import com.nwpu.taobay.product.common.ProductIds;
 import com.nwpu.taobay.product.common.ProductPlatformActor;
 import com.nwpu.taobay.product.publication.ProductPublication;
 import com.nwpu.taobay.product.publication.ProductPublication.*;
+import com.nwpu.taobay.product.stock.SkuStockLocks;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -51,6 +52,7 @@ class ProductPublicationTests {
     private static final ProductActor OTHER = new ProductActor("9002", "88", "1");
     private static final ProductPlatformActor PLATFORM = new ProductPlatformActor("9003", "1");
     @Autowired ProductPublication publication;
+    @Autowired SkuStockLocks locks;
     @Autowired ProductCategories categories;
     @Autowired JdbcTemplate db;
     @Autowired TestRestTemplate http;
@@ -61,6 +63,7 @@ class ProductPublicationTests {
     @BeforeEach
     void setup() {
         reset(ids, access);
+        db.update("DELETE FROM product_sku_stock_lock");
         db.update("DELETE FROM product_spu_attr_reference");
         db.update("DELETE FROM product_sku");
         db.update("DELETE FROM product_spu");
@@ -459,6 +462,28 @@ class ProductPublicationTests {
                     .isEqualTo(HttpStatus.BAD_REQUEST);
         }
         assertThat(count("product_spu")).isZero();
+    }
+
+    @Test
+    void fullEditRetainsReservedUnitsAndCannotRemoveAnActiveSku() {
+        String spu = publication.create(ACTOR, input(List.of(color()), List.of(
+                sku(null, Map.of("911", "red"), "1", null, 5),
+                sku(null, Map.of("911", "blue"), "2", null, 2))));
+        var before = publication.get(ACTOR, spu);
+        String red = before.skus().get(0).skuId(), blue = before.skus().get(1).skuId();
+        locks.reserve("ORD1", "55", List.of(new SkuStockLocks.Item(spu, red, 3)));
+        var keepBlue = sku(blue, Map.of("911", "blue"), "2", null, 2);
+        var onlyBlue = input(List.of(color()), List.of(keepBlue));
+        status(409, () -> publication.update(ACTOR, spu, onlyBlue));
+        assertThat(publication.get(ACTOR, spu)).isEqualTo(before);
+        publication.update(ACTOR, spu, input(List.of(color()), List.of(
+                sku(red, Map.of("911", "red"), "3", null, 6), keepBlue)));
+        assertThat(db.queryForMap("SELECT available_stock,locked_stock FROM product_sku WHERE sku_id=?", red))
+                .containsEntry("available_stock", 3).containsEntry("locked_stock", 3);
+        locks.confirm("ORD1");
+        assertThat(publication.get(ACTOR, spu).totalStock()).isEqualTo("5");
+        publication.update(ACTOR, spu, onlyBlue);
+        assertThat(publication.get(ACTOR, spu).skus()).hasSize(1);
     }
 
     @Test

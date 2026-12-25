@@ -78,6 +78,12 @@ Podman 增加 `--engine podman`；自定义端口用 `--auth-url`、`--gateway-u
 
 准备 Docker 兼容运行时后，执行 `sh backend/mvnw -f backend/pom.xml -pl services/product -am test`（Windows 使用 `backend\\mvnw.cmd`）。`ProductLifecycleTests` 使用隔离 MySQL 与上游 fixture 检查普通上下架、平台违规下架、原因私有、禁止绕过审批、申请/批准/拒绝/保存后再申请、同一决定重试与旧申请冲突、待审完整/快捷编辑使申请过期、分类/祖先/品牌/属性与 SKU 校验、分类级联保留审核元数据及不自动恢复、旧数据归属边界、公开详情/购物车状态、精确双域权限及严格原始请求处理、真实审计约束失败回滚、锁等待后重读版本与申请，以及无新增 Leaf 调用。`ProductLifecycleMigrationTests` 检查 V12→V13 旧数据默认值及数据库审核约束；`ProductLifecycleAvailabilityTests` 检查数据库/事务故障 503、不泄露连接细节及不缓存响应。测试使用专用数据，不写共享开发库；执行结果记录在 PR/CI。提交前仍执行完整后端 `verify`；不代表搜索、聚合价格、前端或订单支付已验收。
 
+## SKU 库存锁定验证
+
+先启动 Docker Desktop。在 IDE 测试视图中运行 product 的 `SkuStockLockTests`、`SkuStockLockMigrationTests`、`ProductPublicationTests` 和 gateway 的 `ProductRouteTests`。若容器内存有限，可以在测试运行配置的虚拟机选项中设置 `-Dspring.test.context.cache.maxSize=2`，减少同时保留的临时数据库数量。
+
+检查 V13 升级、可售量与实物库存、跨店整单回滚、并发抢购最后一件、付款与取消互斥、重复调用、过期回收、商品修改与删除、购物车失效、会员隔离及网关移除内部请求头。测试使用临时 MySQL 和模拟的上游身份，不需要真实订单密钥。真实订单与支付联调需待对应服务实现。
+
 ## 会员购物车验证
 
 准备 Docker 兼容运行时后，执行 `sh backend/mvnw -f backend/pom.xml -pl services/product -am test`（Windows 使用 `backend\mvnw.cmd`）。`ProductMemberAccessTests`、`ProductMemberAuthorizationContractTests` 使用隔离 fixture 检查既有本人资料接口契约、会员身份域/账号状态边界与依赖错误处理。`ProductCartMigrationTests` 检查 V12 持久化及商品删除后保留快照的迁移边界。`MemberShoppingCartTests` 覆盖购物车领域行为，包括持久化合并、数量/选中修改、归属安全的批量操作、ADD 重放、SKU 删除后的失效快照、旧元价格精确转换及选中原价汇总。`MemberShoppingCartAvailabilityTests` 检查数据库及事务基础设施故障统一返回 503，且不泄露连接细节。使用隔离数据库和依赖，不替代完整订单/支付验收；执行结果记录在 PR/CI。

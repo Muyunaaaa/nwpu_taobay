@@ -6,7 +6,7 @@ Product details, SPUs, SKUs, categories, brands, attributes, stock reservations,
 
 - Entry point in IDEA: `com.nwpu.taobay.product.ProductApplication`.
 - Default port: 9114 (override with SERVER_PORT).
-- Implemented: health checks, product detail queries, merchant categories/sales attributes and platform catalog management, merchant product entry/editing, quick editing, product deletion, publication/violation review and member cart foundations.
+- Implemented: health checks, product detail queries, merchant categories/sales attributes and platform catalog management, merchant product entry/editing, quick editing, product deletion, publication/violation review, member carts and SKU reservations.
 - Build from backend: `.\mvnw.cmd -pl services/product -am package`.
 - [Service ownership and pending contracts](../../../docs/service-map.en.md).
 
@@ -306,6 +306,34 @@ All cart responses use `Cache-Control: no-store`. Cart transactions use `READ_CO
 Flyway V12 adds `product_member_cart_lock`, `product_member_cart_item` and `product_member_cart_request` tables in product's database, serializing each member's mutations. Internal auto-increment cart-item IDs are returned as strings, without new Leaf tags or changes to existing business-ID initialization. Product deletion does not erase snapshots or first ADD responses. Display/count queries join current product data in bulk, and counts skip specification decoding. Batch selection/deletion validates all ownership before updating or deleting in batches of at most 500 items; any failure rolls back the whole operation. Product reaches user through `USER_URL` (local default `http://localhost:9105`, Compose `http://user:9105`); user still needs auth/database connectivity and the existing login secret. No default members/cart data are added.
 
 Use the existing product test commands; see [cart checks](../../../tests/README.en.md#member-cart-checks). Frontend login redirects/deletion confirmation, delivery fulfillment, promotions, coupons, shipping, points, invoices, addresses, orders and payment remain later work. This does not claim complete requirements §3.3.9 checkout.
+
+## SKU reservations (product-db)
+
+This section translates the Chinese contract for [requirements §§3.3.9–11 and 3.3.13](../../../docs/网上商城系统--软件需求规格说明书.pdf#page=28) and [design §4.1.1, pp. 88–89](../../../docs/网上商城系统--概要设计说明书.pdf#page=88). Operations #38–42 share `/mall4cloud_product/a/sku_stock_lock`. The project defines the methods, fields, authorization, states and retry rules.
+
+| ID | Method | Caller and behavior |
+|---|---|---|
+| #38 | GET | Members list their own reservations, newest first with descending order number as a tie-breaker. Defaults to `page=1&size=20`, 1–100 per page |
+| #39 | GET | Members use `?orderNo=ORD1001` without pagination. Missing or unowned orders return 404 |
+| #40 | POST | The order service reserves all items atomically using the JSON below. Returns 200 and the reservation |
+| #41 | PUT | The order service confirms payment with `{"orderNo":"ORD1001","status":"CONFIRMED"}`. Returns 204 |
+| #42 | DELETE | On cancellation or payment failure the order service sends `?orderNo=ORD1001` without a body. Releases the hold, retaining history for retries. Returns 204 |
+
+Replace the sample order, member and product IDs with real data.
+
+```json
+{"orderNo":"ORD1001","memberId":"51","items":[{"spuId":"101","skuId":"203","quantity":3}]}
+```
+
+Reads require `Authorization: Bearer <token>` and a live member check through user. Writes require the dedicated `X-Order-Service-Token` sent directly from order to product. The gateway strips this header. Order must derive members and items from verified orders and verify payment independently of the client. See [deployment](../../../deploy/README.en.md#sku-reservations).
+
+Use a globally unique order number of 1–64 ASCII letters, digits, underscores or hyphens starting with a letter or digit. Use canonical positive decimal strings for member, SPU and SKU IDs. Include 1–100 distinct SKUs with positive 32-bit integer quantities. POST and PUT accept JSON up to 16 KiB without query parameters. Records include the three input fields plus `status`, `createdAt`, `expiresAt` and `updatedAt`. Retrying the same order, member and items in any order returns the current record without extending the deadline or reopening a terminal reservation. Order must check the status and deadline.
+
+Reservation moves sellable units into `LOCKED` stock. Details and carts use sellable units. Merchant edits use physical stock, the sum of available and reserved units. A reserved SKU cannot be removed. Payment moves the order to `CONFIRMED` and deducts reserved units and the product total without reducing available units again. Cancellation (`RELEASED`) and timeout (`EXPIRED`) restore availability once. Refunds after confirmation require a separate return workflow. Cart quotes do not reserve stock.
+
+The 30-minute window starts at the first reservation using database time. A worker checks up to 100 overdue orders every 30 seconds. Late confirmation fails even before the next sweep. Reconfirming a confirmed order and releasing an already released or expired order return 204. Invalid input returns 400, invalid member sessions 401, invalid service credentials 403, missing orders 404, insufficient stock, unpublished products, SKU mismatch, conflicting retries or state conflicts 409, and missing write configuration or unavailable dependencies 503. Any failed item rolls back the entire transaction.
+
+Product manages inventory only. Order creation, payment verification, order timeout handling and cross-service compensation need future order and payment integration. See [reservation checks](../../../tests/README.en.md#sku-reservation-checks).
 
 ## Interface design records
 
