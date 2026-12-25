@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-Registration, personal profiles, regions and shipping addresses. Login belongs to auth; points interfaces need further design.
+Registration, personal profiles, regions and shipping addresses. Registration, the member's own basic profile, region queries and the member's shipping address list are implemented. Individual address lookup and writes are pending. Login belongs to auth. Points interfaces need further design.
 
 - Entry point in IDEA: `com.nwpu.taobay.user.UserApplication`.
 - Default port: 9105 (override with SERVER_PORT).
@@ -22,7 +22,7 @@ Flyway migrations create the member account table with a member ID, unique phone
 
 The internal `MemberAccounts` component creates accounts and checks passwords. Callers supply unique member IDs; the database does not generate IDs. The registration flow calls the specified Leaf service through Feign. Password checks return member IDs without exposing hashes. Passwords must contain 6–20 characters and at least two categories among letters (both cases counted together), digits and symbols. Disabled accounts cannot pass password checks. Callers must validate the SMS code, password confirmation and agreement acceptance before creating an account.
 
-The registration HTTP endpoint, Leaf calls and code consumption are described below. Credential-check HTTP endpoints, login failure lockouts and tokens remain unimplemented. Where the registration screen description differs from the requirements, validation follows requirements §3.3.15.
+The registration HTTP endpoint, Leaf calls and code consumption are described below. The credential-check HTTP endpoint is described below; auth implements login lockouts and tokens. Where the registration screen description differs from the requirements, validation follows requirements §3.3.15.
 
 `MemberAccountsTests` uses real MySQL to verify migrations, password hashes, independent salts, account status and concurrent phone uniqueness with the existing Testcontainers configuration.
 
@@ -36,7 +36,69 @@ Configure `AUTH_URL`, `LEAF_URL`, `LEAF_MEMBER_KEY` and a `REGISTRATION_SERVICE_
 
 Code consumption and MySQL insertion are not a distributed transaction. If Leaf or MySQL fails after consumption, the code stays consumed and the user must request another. Used codes are never restored for retries. Phone uniqueness is checked before auth and enforced again by the database. HTTP methods, DTOs, error statuses, channel inference and retry behavior are supplemental implementation contracts, not details specified by the PDFs. The full flow follows requirements §3.3.15 while retaining the simplified design screen's original text for comparison.
 
-`RegistrationTests` uses real MySQL and HTTP test doubles for Feign contracts, large Leaf IDs, initial membership information, validation order, duplicates and dependency failures. A real SMS provider, Leaf deployment, frontend login navigation and login behavior remain to be integrated. The [optional registration deployment](../../../deploy/README.en.md) supplies Redis/Leaf and service environment variables. The complete flow remains unavailable until the SMS provider and frontend are integrated. The base container database fix is tracked separately in PR #8.
+`RegistrationTests` uses real MySQL and HTTP test doubles for Feign contracts, large Leaf IDs, initial membership information, validation order, duplicates and dependency failures. A real SMS provider and frontend navigation remain pending; auth implements password login. The [optional registration deployment](../../../deploy/README.en.md) supplies Redis/Leaf and service environment variables. The complete flow remains unavailable until the SMS provider and frontend are integrated. The base container database fix is tracked separately in PR #8.
+
+### Internal login credentials (translation of the Chinese README)
+
+`POST /internal/member-credentials/verify` is for auth only and requires `X-Login-Service-Token` matching an independent `LOGIN_SERVICE_TOKEN` of at least 32 characters. It verifies BCrypt and active status, returning `VALID`/`INVALID`/`UNREGISTERED` with the active member ID, level and points, never the hash. The gateway does not route this internal path. Auth owns locking, sessions and auditing. See [auth contracts](../auth/README.en.md).
+
+### Shopper authentication and own member profile (translation of the Chinese README)
+
+Based on [the member-detail interface in design §4.1.1 (page 90)](../../../docs/网上商城系统--概要设计说明书.pdf#page=90), service calls in §5.2 and [token/data-access boundaries in §7 (page 116)](../../../docs/网上商城系统--概要设计说明书.pdf#page=116), user uses Spring Security and Feign to verify sessions with auth. Every request rechecks the token and current local account status without caching results, reading auth tables or directly accessing its Redis.
+
+`GET /mall4cloud_user/a/user/ma/user_detail_info` requires `Authorization: Bearer <token>`. It returns only the caller's `memberId`, `phone`, `membershipLevel`, `points`, `createdAt` (ISO 8601 UTC). IDs and points are strings. Identity comes from the verified session; external `X-Member-Id`/`X-User-Id` headers are ignored. No query parameters are accepted: selectors such as `memberId` or `userId` return 400. The database query restricts rows to the verified member ID and `ACTIVE` status, returns current data and never returns password hashes. Responses disable caching.
+
+The original table spells the path `/mall4cloud_user/a/user//ma/user_detail_info`; that spelling is preserved in the source records below. The implementation uses the normalized single-slash path above without relaxing Spring Security's path firewall. HTTP method and response fields are supplemental implementation contracts. The current schema has no avatar, nickname or entitlement model, so this endpoint exposes existing basic member data only. Profile editing and the complete personal center remain pending.
+
+| Path | Current access rule |
+|---|---|
+| `GET /actuator/health`, `POST /mall4cloud_user/ua/user/register` | No login required; registration retains its validation, agreement and code checks |
+| `GET /mall4cloud_user/area/list`, `GET /mall4cloud_user/area/list_by_pid` | Public read-only lists of all areas or direct children |
+| `POST /internal/member-credentials/verify` | Existing service-secret check; never routed by the gateway |
+| `/mall4cloud_user/a/**`, `/mall4cloud_user/user_addr` and descendants | Require a verified shopper session for the member's profile and shipping address list |
+| All other paths, including merchant `/m/**` and platform `/p/**` | Denied by default; shopper tokens confer no merchant/platform permissions |
+
+Missing, forged, expired, rotated or logged-out tokens return 401, as do disabled or deleted accounts. Valid shoppers accessing unauthorized paths receive 403. Auth, Redis, service-authentication configuration or member-database failures return 503 without bypassing validation. `AUTH_URL` defaults to `http://localhost:9101`. `LOGIN_SERVICE_TOKEN` reuses the existing independent auth/user login secret of at least 32 characters. Feign uses 2/3-second connect/read timeouts without retries or request-body logging. Direct user requests enforce the same rules; the gateway continues to route requests.
+
+This increment establishes ownership for shopper self data, not complete RBAC, button permissions or authorization across other services. `MemberAuthorizationTests` uses real MySQL and an auth HTTP fixture for two-member isolation, identity-header forgery, disabled/deleted accounts, default denial and dependency failures. See [project tests](../../../tests/README.en.md) for real auth/user/gateway verification.
+
+### Member shipping address list (#48, translation of the Chinese README)
+
+`GET /mall4cloud_user/user_addr/list` uses the verified member session above. It filters by the authenticated member ID, ignores external identity headers and rejects any query parameters with 400. It returns an array in descending numeric address ID order, or `[]` for an empty list. Responses prohibit caching. Database read failures return 503.
+
+- Each entry contains the strings `addressId`, `recipient`, `phone`, `detail`, `provinceId`, `provinceName`, `cityId`, `cityName`, `districtId`, `districtName` and the boolean `supported`.
+- [V11](src/main/resources/db/migration/V11__create_member_address.sql) creates an empty `member_address` table referencing the member and the internal key of a level-three area. The query follows parent links to return current names and six-digit area codes. Saved addresses remain visible with `supported=false` if any level is disabled or unsupported, so the member can choose a different area.
+- [Design page 46](../../../docs/网上商城系统--概要设计说明书.pdf#page=46) calls for displaying the recipient, phone and shipping address. [Requirements §3.3.9](../../../docs/网上商城系统--软件需求规格说明书.pdf#page=28) uses the shipping address ID. The HTTP method, fields and order are supplemental implementation choices.
+
+### Region queries (translation of the Chinese README)
+
+Shopper endpoints #46 and #47 accept anonymous GET requests. Successful responses are arrays sorted by ascending area code. Both `id` and `pid` are strings.
+
+- `GET /mall4cloud_user/area/list` returns all visible areas and accepts no parameters.
+- `GET /mall4cloud_user/area/list_by_pid?pid=0` returns provinces. A six-digit code starting with a nonzero digit selects direct children. For example, the Xi'an entry for `pid=610000` is `{"id":"610100","pid":"610000","name":"西安市","supported":true}`.
+- Taiwan remains visible as `{"id":"710000","pid":"0","name":"台湾省","supported":false,"message":"暂不支持"}`. On `supported=false`, show `message`, stop the picker and prevent use as a shipping address. A direct request for `pid=710000` returns HTTP 422 with `code=AREA_UNSUPPORTED` and `detail=暂不支持`.
+- Supported leaves, hidden and unknown codes return `[]`. Missing, repeated or invalid `pid` and extra parameters on either endpoint return 400. A database outage during cache loading returns 503.
+
+#### Maintaining area data
+
+Flyway [V3](src/main/resources/db/migration/V3__create_area.sql) creates the MySQL `area` table. [V4](src/main/resources/db/migration/V4__seed_area.sql) seeds 3,468 rows from [@vant/area-data 2.2.0](src/main/resources/areas/LICENSE.txt), excluding descendants of Taiwan. This shipping address dataset has no live connection to official administrative registries.
+
+[V5](src/main/resources/db/migration/V5__enforce_exact_area_status.sql) removes and rejects trailing spaces in status values. Based on the [2023 Ministry of Civil Affairs codes](https://www.mca.gov.cn/mzsj/xzqh/2023/202301xzqh.html) and [Zhongshan township directory](https://www.zs.gov.cn/links/zjjg.html), [V6](src/main/resources/db/migration/V6__update_shipping_areas.sql) disables Gangzha, Meilie, Changdao and Dongsheng and renames Minzhong and Nanlang to subdistricts. Zhongshan retains the storefront's six-digit IDs.
+
+[V7](src/main/resources/db/migration/V7__deduplicate_zones_and_update_jiayuguan.sql) retires nine duplicate zone aliases across Qinhuangdao, Changchun, Suzhou, Hefei, Weihai and Zhengzhou, retaining each full name or corresponding district. Following [Jiayuguan’s directory](https://www.jyg.gov.cn/zfxxgk/bmjdxzptlj/index.html), it keeps three towns, retires three former districts and a placeholder, and assigns storefront IDs `620296` and `620297` to Xiongguan and Gangcheng subdistricts.
+
+[V8](src/main/resources/db/migration/V8__retire_duplicate_zone_aliases.sql) retires eight duplicate aliases in Langfang, Huai’an, Yangzhou, Suzhou (Anhui), Jinan, Yantai, Jining and Zhoukou. [Zhoukou Lingang Development Zone](https://zklgkfq.zhoukou.gov.cn/) retains storefront ID `411671`.
+
+[V9](src/main/resources/db/migration/V9__require_visible_area_names.sql) requires at least one character outside whitespace, control and format characters. On upgrade, rows that fail this check retain their IDs and codes and receive the name `待核实-<area_code>`. All rows with the `待核实-` prefix are disabled, hiding their descendants too. Verify and correct the name before making the row visible again.
+
+[V10](src/main/resources/db/migration/V10__add_cenling_and_caohu.sql) adds [Cenling County](https://www.xinjiang.gov.cn/xinjiang/tzgg/202603/285e5d25b8ad4eae8df6b0f0efe847f6.shtml) (653132) under Kashgar and [Caohu City](https://www.xinjiang.gov.cn/xinjiang/tzgg/202604/3691350b13064945947d8f78933ccb3e.shtml) (659013) under Xinjiang’s directly administered county-level divisions, following the 2026 regional announcements. The default list has 3,447 visible rows, including the unsupported Taiwan entry.
+
+- Internal keys `id` and `parent_id` define relationships. Public `id` is the `area_code`, and `pid` is the parent's `area_code`. Provincial rows have a NULL parent. Parents must be exactly one level above their children.
+- Apply changes in a new migration or controlled database transaction. Insert parents first and check codes and sibling names before committing. Preserve old keys and codes. Use `DISABLED` to hide a row or `UNSUPPORTED` to keep it visible with a message. Both hide all descendants. Verify and complete the child data before restoring `ACTIVE`.
+- Both endpoints share a local cache per instance. The first request and the next request after expiry read MySQL. The default lifetime is five minutes. Set `AREA_CACHE_TTL` to an ISO 8601 duration such as `PT1M`, or `PT0S` to disable caching successful results.
+- One request refreshes the cache while others wait up to one second. The refresh sets a two-second SQL timeout and limits each network read to four seconds, restoring the connection setting afterwards. These limits apply separately, so the entire request can take longer. Wait timeouts and database failures return 503 without serving expired data. After a database failure, requests return 503 immediately for five seconds. The next request then retries.
+
+With Docker running, use `.\backend\mvnw.cmd -f backend/pom.xml -pl services/user -am verify` from the repository root to check migrations, queries, status and caching against isolated MySQL 8.4.
 
 ## Interface design records
 

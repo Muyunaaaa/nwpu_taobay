@@ -22,11 +22,11 @@ java -jar services/product/target/product-service-0.0.1-SNAPSHOT.jar
 ## 服务内结构
 
 - src/main/java/com/nwpu/taobay/<模块名>：启动类所在根包，后续业务代码放在其子包内。
-- src/main/resources/application.yml：名称、端口与本地配置；auth、user 已配置 MySQL，运行时需要数据库密码与可用的数据库。
+- src/main/resources/application.yml：名称、端口与本地配置；auth、user 运行时需要数据库密码与可用的 MySQL；product、multishop、rbac 通过可选 profile 启用数据库业务。
 - src/test/java：随机端口启动应用并检查 HTTP 健康状态。
 
-auth、user 测试通过 Testcontainers 各自启动临时 MySQL 8.4，需要可用的 Docker 兼容容器运行时，无需加载 deploy/.env。其他模块的现有测试不依赖数据库，详见[测试说明](../tests/README.md)。
+auth、user、product、multishop 和 rbac 的数据库测试使用临时 MySQL 8.4；auth 的会话和滑块测试还使用 Redis。测试通过 Testcontainers 启动依赖，需要可用的 Docker 兼容容器运行时，无需加载 deploy/.env。详见[测试说明](../tests/README.md)。
 
 ## 网关
 
-运行 GatewayApplication，默认端口 8080。/mall4cloud_product/** 等十组路径原样转发；目标地址可由 PRODUCT_URL 等变量覆盖。健康检查是应用自己的 /actuator/health，不是对全部下游的聚合检查。业务接口尚未开发，访问这些路径可能得到 404。当前无生产鉴权，不要直接暴露公网。
+运行 GatewayApplication，默认端口 8080。/mall4cloud_product/** 等十组路径原样转发；目标地址可由 PRODUCT_URL 等变量覆盖。健康检查是应用自己的 /actuator/health，不是对全部下游的聚合检查。各路径族尚未全部实现，未实现的接口可能返回 404。会员与商家接口的鉴权在各服务内处理；完整的平台身份、权限和网关生产防护仍待补齐，不要直接暴露公网。

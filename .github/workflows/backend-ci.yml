@@ -55,11 +55,32 @@ jobs:
       - name: Generate temporary database passwords for CI
         shell: bash
         run: |
-          for key in MYSQL_ROOT_PASSWORD USER_DB_PASSWORD AUTH_DB_PASSWORD LEAF_DB_PASSWORD REGISTRATION_SERVICE_TOKEN REGISTRATION_CODE_SECRET; do
+          for key in MYSQL_ROOT_PASSWORD USER_DB_PASSWORD AUTH_DB_PASSWORD MULTISHOP_DB_PASSWORD LEAF_DB_PASSWORD REGISTRATION_SERVICE_TOKEN REGISTRATION_CODE_SECRET LOGIN_SERVICE_TOKEN; do
             value="$(openssl rand -hex 16)"
             echo "::add-mask::$value"
             echo "$key=$value" >> "$GITHUB_ENV"
           done
+
+      - name: Isolate the integration Compose project and volumes
+        shell: bash
+        run: |
+          project="taobay-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          override="$RUNNER_TEMP/taobay-ci-compose.json"
+          export TAOBAY_CI_PROJECT="$project" TAOBAY_CI_OVERRIDE="$override"
+          python3 - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          project = os.environ["TAOBAY_CI_PROJECT"]
+          override = {
+              "services": {service: {"labels": {"io.taobay.integration-test": "true"}}
+                           for service in ("mysql", "redis", "auth", "gateway")},
+              "volumes": {"mysql_data": {"name": project + "_mysql"},
+                          "registration_redis": {"name": project + "_redis"}},
+          }
+          Path(os.environ["TAOBAY_CI_OVERRIDE"]).write_text(json.dumps(override))
+          PYTHON
+          echo "COMPOSE_PROJECT_NAME=$project" >> "$GITHUB_ENV"
+          echo "COMPOSE_FILE=$GITHUB_WORKSPACE/deploy/compose.yaml:$GITHUB_WORKSPACE/deploy/compose.registration.yaml:$GITHUB_WORKSPACE/deploy/compose.multishop.yaml:$override" >> "$GITHUB_ENV"
 
       - name: Build and start product and gateway
         id: compose
@@ -90,25 +111,51 @@ jobs:
         id: registration
         working-directory: deploy
         run: |
-          docker compose -f compose.yaml -f compose.registration.yaml config -q
-          docker compose -f compose.yaml -f compose.registration.yaml up --build -d mysql redis leaf auth user biz
+          docker compose config -q
+          docker compose up --build -d mysql redis leaf multishop auth user biz
 
       - name: Verify Leaf allocation, restart and registration boundaries
         shell: bash
         run: |
           python3 tests/integration/registration/registration-infrastructure.py --state-file "$RUNNER_TEMP/leaf-max-id"
-          docker compose -f deploy/compose.yaml -f deploy/compose.registration.yaml exec -T redis redis-cli SET taobay:ci:persistence-marker persisted EX 600
-          docker compose -f deploy/compose.yaml -f deploy/compose.registration.yaml restart leaf redis
+          docker compose exec -T redis redis-cli SET taobay:ci:persistence-marker persisted EX 600
+          docker compose restart leaf redis
           python3 tests/integration/registration/registration-infrastructure.py --state-file "$RUNNER_TEMP/leaf-max-id" --after-restart
-          test "$(docker compose -f deploy/compose.yaml -f deploy/compose.registration.yaml exec -T redis redis-cli --raw GET taobay:ci:persistence-marker)" = persisted
-          docker compose -f deploy/compose.yaml -f deploy/compose.registration.yaml exec -T redis redis-cli DEL taobay:ci:persistence-marker
+          test "$(docker compose exec -T redis redis-cli --raw GET taobay:ci:persistence-marker)" = persisted
+          docker compose exec -T redis redis-cli DEL taobay:ci:persistence-marker
+
+      - name: Verify real member login and profile authorization
+        shell: bash
+        run: |
+          mysql_container="$(docker compose ps -q mysql)"
+          python3 tests/member-login.py --mysql-container "$mysql_container"
+
+      - name: Verify real merchant password, slider and session boundaries
+        shell: bash
+        run: |
+          python3 tests/integration/merchant/merchant-login.py \
+            --project "$COMPOSE_PROJECT_NAME" \
+            --mysql-container "$(docker compose ps -q mysql)" \
+            --redis-container "$(docker compose ps -q redis)" \
+            --auth-container "$(docker compose ps -q auth)" \
+            --gateway-container "$(docker compose ps -q gateway)"
+
+      - name: Verify session storage outage fails closed
+        shell: bash
+        run: |
+          docker compose stop redis
+          token="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          for endpoint in http://127.0.0.1:9101/mall4cloud_auth/a/session http://127.0.0.1:9105/mall4cloud_user/a/user/ma/user_detail_info http://127.0.0.1:8080/mall4cloud_user/a/user/ma/user_detail_info; do
+            status="$(curl --silent --show-error --max-time 10 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" "$endpoint")"
+            test "$status" = 503
+          done
 
       - name: Collect container diagnostics
         if: failure() && steps.compose.outcome != 'skipped'
         working-directory: deploy
         run: |
-          docker compose -f compose.yaml -f compose.registration.yaml ps -a > compose-ci.log
-          docker compose -f compose.yaml -f compose.registration.yaml logs --no-color >> compose-ci.log
+          docker compose ps -a > compose-ci.log
+          docker compose logs --no-color >> compose-ci.log
           cat compose-ci.log
 
       - name: Upload failure reports
@@ -126,7 +173,7 @@ jobs:
       - name: Stop containers
         if: always() && steps.compose.outcome != 'skipped'
         working-directory: deploy
-        run: docker compose down --remove-orphans
+        run: docker compose down --volumes --remove-orphans
   pr_review:
     name: AI PR Review
     if: >-

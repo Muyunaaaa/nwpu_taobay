@@ -5,7 +5,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.server.ResponseStatusException;
 
-@RestControllerAdvice(assignableTypes = RegistrationController.class)
+@RestControllerAdvice(assignableTypes = {RegistrationController.class, com.nwpu.taobay.user.profile.MemberProfileController.class})
 public class RegistrationErrors {
     @ExceptionHandler(ResponseStatusException.class)
     public ProblemDetail report(ResponseStatusException failure) {

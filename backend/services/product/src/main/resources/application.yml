@@ -8,6 +8,15 @@ management:
     web:
       exposure:
         include: health
+spring.cloud.openfeign.client.config.default:
+  connectTimeout: 2000
+  readTimeout: 3000
+login:
+  service-token: ${LOGIN_SERVICE_TOKEN:}
+product:
+  user-url: ${USER_URL:http://localhost:9105}
+  rbac-url: ${RBAC_URL:http://localhost:9102}
+  leaf-url: ${LEAF_URL:http://localhost:9115}
 ---
 spring:
   config:

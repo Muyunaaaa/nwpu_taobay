@@ -8,3 +8,24 @@ management:
     web:
       exposure:
         include: health
+login:
+  service-token: ${LOGIN_SERVICE_TOKEN:}
+---
+spring:
+  config:
+    activate:
+      on-profile: "!shop-db"
+  autoconfigure:
+    exclude: org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+---
+spring:
+  config:
+    activate:
+      on-profile: shop-db
+  datasource:
+    url: ${MULTISHOP_DB_URL:jdbc:mysql://localhost:3307/taobay_multishop}
+    username: ${MULTISHOP_DB_USERNAME:multishop_app}
+    password: ${MULTISHOP_DB_PASSWORD}
+  sql:
+    init:
+      mode: never

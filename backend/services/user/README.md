@@ -4,7 +4,7 @@
 
 职责：注册、个人资料、地区和收货地址。登录由 auth 提供；积分接口待补充设计。
 
-设计接口前缀：`/mall4cloud_user`。接口表中的代表路径或路径族：ua/user/register、user_addr、area/list。已实现注册后端接口；地址、地区等业务接口尚未实现。
+设计接口前缀为 `/mall4cloud_user`。已实现注册、本人会员基础详情、省市区查询和本人收货地址列表。单条地址查询及增删改待实现。
 
 - IDEA 入口：`com.nwpu.taobay.user.UserApplication`。
 - 默认端口：9105；可通过 `SERVER_PORT` 修改。
@@ -30,7 +30,7 @@ Flyway 迁移创建会员账号表，保存会员 ID、唯一手机号、BCrypt 
 
 内部组件 `MemberAccounts` 提供账号创建和密码校验；创建时由调用方传入唯一会员 ID，数据库不自行生成 ID，注册流程通过 Feign 接入设计指定的 Leaf。密码校验只返回会员 ID，不对外返回密码哈希。密码限制为 6–20 位，并包含字母（大小写合为一类）、数字、特殊符号中的至少两类；禁用账号不能通过密码校验。调用方必须先完成短信验证码、确认密码及协议校验，再调用创建方法。
 
-注册 HTTP 接口、Leaf 调用和验证码消费见下文；凭据校验 HTTP 接口、登录失败锁定和令牌尚未实现。需求与设计的注册页面描述不一致时，当前数据校验依据需求 §3.3.15。
+注册 HTTP 接口、Leaf 调用和验证码消费见下文；凭据校验 HTTP 接口见下文，登录失败锁定与令牌由 auth 实现。需求与设计的注册页面描述不一致时，当前数据校验依据需求 §3.3.15。
 
 `MemberAccountsTests` 使用真实 MySQL 验证迁移、密码哈希、独立盐值、账号状态和并发手机号唯一性，沿用现有 Testcontainers 配置。
 
@@ -44,7 +44,69 @@ Flyway 迁移创建会员账号表，保存会员 ID、唯一手机号、BCrypt 
 
 验证码消费与 MySQL 写入不构成分布式事务。消费成功后若 Leaf 或数据库失败，验证码保持已消费，用户须重新获取；不能为了重试恢复已用验证码。重复手机号在调用 auth 前检查，并在写入时再次由唯一约束保证。HTTP 方法、DTO、错误码、渠道推断、失败重试策略属于补充实现契约，并非原文已定义；完整流程按需求 §3.3.15，保留概要设计中简化注册界面的原文对照。
 
-`RegistrationTests` 使用真实 MySQL 和 HTTP 测试替身验证 Feign 契约、Leaf 大整数、初始化会员资料、输入校验顺序、手机号冲突及依赖失败。真实短信供应商、Leaf 部署、前端登录跳转及登录业务仍需后续接入。[可选注册部署配置](../../../deploy/README.md)补齐 Redis/Leaf 和服务环境变量；短信供应商及前端未接入，完整注册仍不可用。基础容器数据库配置修复单独由 PR #8 跟踪。
+`RegistrationTests` 使用真实 MySQL 和 HTTP 测试替身验证 Feign 契约、Leaf 大整数、初始化会员资料、输入校验顺序、手机号冲突及依赖失败。真实短信供应商与前端登录跳转仍待接入；密码登录已由 auth 实现。[可选注册部署配置](../../../deploy/README.md)补齐 Redis/Leaf 和服务环境变量；短信供应商及前端未接入，完整注册仍不可用。基础容器数据库配置修复单独由 PR #8 跟踪。
+
+### 登录凭据内部接口
+
+`POST /internal/member-credentials/verify` 仅供 auth 调用，要求独立的 `LOGIN_SERVICE_TOKEN`（至少 32 字符）对应的 `X-Login-Service-Token` 请求头。校验 BCrypt 与账号启用状态，返回 `VALID`/`INVALID`/`UNREGISTERED` 及有效会员的 ID、等级、积分快照，不返回密码散列。网关不转发此内部路径；锁定、会话和审计属于 auth。详见 [auth 接口](../auth/README.md)。
+
+### 消费者会员接口的身份校验与本人资料
+
+依据[概要设计 §4.1.1 的会员详情接口（第 90 页）](../../../docs/网上商城系统--概要设计说明书.pdf#page=90)、§5.2 的服务间调用和[§7 的令牌验证及数据访问边界（第 116 页）](../../../docs/网上商城系统--概要设计说明书.pdf#page=116)，user 使用 Spring Security，通过 Feign 调用 auth 的内部会话校验。每次请求重新校验令牌与本地账号启用状态，不缓存验证结果，不读取 auth 数据库或直接访问其 Redis。
+
+`GET /mall4cloud_user/a/user/ma/user_detail_info` 必须携带 `Authorization: Bearer <token>`，只返回当前会员的 `memberId`、`phone`、`membershipLevel`、`points`、`createdAt`（ISO 8601 UTC）。ID 与积分为字符串。身份来自验证后的会话，忽略 `X-Member-Id`/`X-User-Id` 等外部身份头；接口不接受查询参数，传入 `memberId`、`userId` 等选择器返回 400。查询按会话会员 ID 和 `ACTIVE` 状态限定，返回数据库当前值，不返回密码散列。响应禁止缓存。
+
+原接口表写作 `/mall4cloud_user/a/user//ma/user_detail_info`，重复斜杠保留在下方原文对照；本实现采用上面的规范化单斜杠路径，不放宽 Spring Security 的路径防火墙。HTTP 方法与返回字段属于补充实现契约。当前表尚无头像、昵称或权益模型，因此此接口只提供已有会员基础资料，未实现资料编辑或完整个人中心。
+
+| 路径 | 当前访问规则 |
+|---|---|
+| `GET /actuator/health`，`POST /mall4cloud_user/ua/user/register` | 无需登录；注册仍执行原有格式、协议和验证码校验 |
+| `GET /mall4cloud_user/area/list`、`GET /mall4cloud_user/area/list_by_pid` | 公开只读，支持全量及按父级查询 |
+| `POST /internal/member-credentials/verify` | 服务密钥验证，保持原有规则，网关不转发 |
+| `/mall4cloud_user/a/**`、`/mall4cloud_user/user_addr` 及其子路径 | 必须验证消费者会话，已实现本人详情和收货地址列表 |
+| 其他路径（包含商户 `/m/**`、平台 `/p/**`） | 默认拒绝；消费者令牌不授予商户或平台权限 |
+
+缺少、伪造、过期、已刷新或已退出的令牌返回 401；当前账号已禁用或删除也返回 401。有效消费者访问未授权路径返回 403。auth、Redis、服务认证配置或会员数据库故障返回 503，不能跳过校验。`AUTH_URL` 默认为 `http://localhost:9101`，`LOGIN_SERVICE_TOKEN` 复用 auth/user 已有的独立登录服务密钥（至少 32 字符），Feign 连接/读取超时为 2/3 秒，不自动重试或记录请求正文。直连 user 也执行相同规则；网关继续负责路由。
+
+这是消费者本人数据边界的增量，不替代设计中的完整 RBAC、按钮权限或其他业务服务授权。`MemberAuthorizationTests` 使用真实 MySQL 与 auth HTTP 测试服务验证两名会员隔离、伪造身份头、禁用/删除账号、默认拒绝和依赖故障。真实 auth/user/网关联调见 [tests](../../../tests/README.md)。
+
+### 本人收货地址列表（#48）
+
+`GET /mall4cloud_user/user_addr/list` 使用上述会员会话。只按已验证的会员 ID 查询，忽略外部身份头。任何查询参数返回 400。成功时返回按地址 ID 数值降序排列的数组，无地址返回 `[]`。响应禁止缓存，数据库读取失败返回 503。
+
+- 每条地址返回字符串 `addressId`、`recipient`、`phone`、`detail`，省市区编码和名称 `provinceId`、`provinceName`、`cityId`、`cityName`、`districtId`、`districtName`，以及布尔值 `supported`。
+- [V11](src/main/resources/db/migration/V11__create_member_address.sql) 新建空表 `member_address`，关联会员和三级地区的内部主键。查询沿父级关联返回当前地区名称和六位编码。任一级停用或暂不支持时保留已存地址，返回 `supported=false`，供用户重新选择地区。
+- [设计第 46 页](../../../docs/网上商城系统--概要设计说明书.pdf#page=46)要求展示联系人、电话与收货地址，[需求 §3.3.9](../../../docs/网上商城系统--软件需求规格说明书.pdf#page=28)使用收货地址 ID。HTTP 方法、字段和排序为补充实现约定。
+
+### 省市区查询
+
+用户端接口 #46、#47 支持匿名 GET。成功响应为按地区编码升序排列的数组，`id` 和 `pid` 均为字符串。
+
+- `GET /mall4cloud_user/area/list` 返回所有可见地区，不接受参数。
+- `GET /mall4cloud_user/area/list_by_pid?pid=0` 返回省级列表。传入首位非零的六位地区编码可查直属下级，例如 `pid=610000` 返回的西安市条目为 `{"id":"610100","pid":"610000","name":"西安市","supported":true}`。
+- 台湾省保留为 `{"id":"710000","pid":"0","name":"台湾省","supported":false,"message":"暂不支持"}`。选择器遇到 `supported=false` 应显示 `message` 并停止选择，不能将该项当作可用的收货地址。直接查 `pid=710000` 返回 HTTP 422，响应包含 `code=AREA_UNSUPPORTED` 和 `detail=暂不支持`。
+- 正常叶节点、已隐藏和未知编码返回 `[]`。缺失、重复、非法的 `pid` 或任一接口收到额外参数均返回 400。缓存需要加载但数据库不可用时返回 503。
+
+#### 地区数据维护
+
+Flyway [V3](src/main/resources/db/migration/V3__create_area.sql) 创建 MySQL 表 `area`，[V4](src/main/resources/db/migration/V4__seed_area.sql) 导入 3,468 条初始数据，来自 [@vant/area-data 2.2.0](src/main/resources/areas/LICENSE.txt)，已排除台湾省下级记录。这是收货地址选择数据，未与官方区划实时同步。
+
+[V5](src/main/resources/db/migration/V5__enforce_exact_area_status.sql) 清理并禁止状态值末尾的空格。[V6](src/main/resources/db/migration/V6__update_shipping_areas.sql) 对照[民政部 2023 年区划代码](https://www.mca.gov.cn/mzsj/xzqh/2023/202301xzqh.html)和[中山市镇街名录](https://www.zs.gov.cn/links/zjjg.html)，停用港闸区、梅列区、长岛县、东升镇，更新民众街道、南朗街道的名称。中山镇街沿用商城六位编码。
+
+[V7](src/main/resources/db/migration/V7__deduplicate_zones_and_update_jiayuguan.sql) 停用秦皇岛、长春、苏州、合肥、威海、郑州的 9 个重复园区别名，保留对应的完整名称或行政区。按[嘉峪关市镇街名录](https://www.jyg.gov.cn/zfxxgk/bmjdxzptlj/index.html)保留三镇，停用三个旧区和“市辖区”占位项，为雄关街道、钢城街道分配商城编码 `620296`、`620297`。
+
+[V8](src/main/resources/db/migration/V8__retire_duplicate_zone_aliases.sql) 停用廊坊、淮安、扬州、宿州、济南、烟台、济宁、周口的 8 个重复简称，沿用 `411671` 显示[周口临港开发区](https://zklgkfq.zhoukou.gov.cn/)。
+
+[V9](src/main/resources/db/migration/V9__require_visible_area_names.sql) 名称至少要包含一个不属于空白、控制符或格式符的字符。升级时，纯空白或仅含上述字符的记录保留原主键和编码，名称改为 `待核实-地区编码`。所有以 `待核实-` 开头的记录都会停用，连同下级一起隐藏。核实并改正名称后才能恢复可见。
+
+[V10](src/main/resources/db/migration/V10__add_cenling_and_caohu.sql) 根据新疆维吾尔自治区政府 2026 年公告，在喀什地区下新增[岑岭县](https://www.xinjiang.gov.cn/xinjiang/tzgg/202603/285e5d25b8ad4eae8df6b0f0efe847f6.shtml)（653132），在自治区直辖县级行政区划下新增[草湖市](https://www.xinjiang.gov.cn/xinjiang/tzgg/202604/3691350b13064945947d8f78933ccb3e.shtml)（659013）。默认可见 3,447 条，含暂不支持的台湾省。
+
+- 内部主键 `id` 和父键 `parent_id` 负责关联。对外的 `id` 使用 `area_code`，`pid` 使用父级的 `area_code`，省级父键在库中为 NULL。父级必须比子级高一级。
+- 通过新版本迁移或受控数据库事务维护数据。先写父级再写子级，核对编码和同级名称后提交。保留旧主键与编码，停用时设 `status='DISABLED'`。暂不支持时设 `UNSUPPORTED`，该项可见且带提示。两种状态都隐藏整棵下级目录。恢复 `ACTIVE` 前应先核实并补齐下级数据。
+- 各实例的两个接口共享本地缓存。首次查询及默认 5 分钟过期后的下一次查询读取 MySQL。环境变量 `AREA_CACHE_TTL` 支持 ISO 8601 时长，如 `PT1M`，`PT0S` 表示不缓存成功结果。
+- 同一实例只执行一次并发刷新，其他请求最多等待 1 秒。刷新请求的 SQL 超时为 2 秒，单次网络读取超时最多 4 秒，使用后恢复连接原设置。这两个限制分别生效，整个请求可能耗时更长。等待超时或数据库访问失败时返回 503，不提供过期数据。数据库访问失败后 5 秒内直接返回 503，之后由下一次请求重试。
+
+启动 Docker 后，从仓库根目录运行 `.\backend\mvnw.cmd -f backend/pom.xml -pl services/user -am verify`，使用隔离的 MySQL 8.4 验证迁移、查询、状态和缓存。
 
 ## 接口原文对照
 
