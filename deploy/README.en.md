@@ -142,6 +142,12 @@ Provision merchant/platform `product:spu:status:read` → `GET /mall4cloud_produ
 
 Every successful full/quick save increments content revision; editing pending content makes its application stale. Approval republishing, rejection preserving the violation reason, and saving a new revision before reapplication are user-confirmed supplemental rules. See the [lifecycle contract](../backend/services/product/README.en.md#product-publication-and-violation-re-listing-review-product-db) for revisions, retries and catalog validation. Category unpublishing preserves moderation metadata; category reenabling never republishes products automatically. Search, aggregate SPU prices, orders/payment and frontend remain unfinished.
 
+## SKU reservations
+
+Layer `compose.product.yaml` over `compose.yaml` and deploy product and gateway together. With `product-db` active, Flyway V14 initializes reserved units to zero and creates per-order reservation records. Back up the product database and stop older product writers before upgrading. Older writers do not account for reserved quantities.
+
+Configure the same private `ORDER_SERVICE_TOKEN` for product and order. Use an independent random alphanumeric string of at least 32 characters. Keep it out of Git and separate from login credentials. Unconfigured writes return 503. Order should contact product directly over a protected service network. The gateway strips `X-Order-Service-Token`. Member reads require session verification through user. Expiry runs by default using the database clock and works while order is offline. The order module still needs to call the [reservation API](../backend/services/product/README.en.md#sku-reservations-product-db).
+
 ## Member cart foundation
 
 The cart uses `product-db` and Flyway V12 for durable member locks, items and ADD idempotency records. No separate database, Leaf tag or allocation script is needed for internal cart-item IDs. Apply the existing product/catalog overrides and configure product `USER_URL=http://user:9105` in Compose (local default `http://localhost:9105`). User's existing self-profile endpoint verifies member sessions through auth and current active-account state; keep user/auth/database/Redis connectivity and existing shared login-secret configuration available. Product calls the authenticated endpoint with the member's Bearer token rather than reading user's database or trusting member ID headers.

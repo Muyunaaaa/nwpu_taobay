@@ -145,6 +145,12 @@ Flyway V10 增加商品录入字段、属性引用及每 SKU 精确分，同时�
 
 完整/快捷编辑每次成功保存均增加内容版本；待审期间编辑使旧申请过期。审批批准后上架，拒绝保留违规原因且保存新版本后可再申请，是用户确认的补充规则，具体版本、重复调用与目录校验见[生命周期契约](../backend/services/product/README.md#商品上下架与违规重新上架审核product-db)。分类下架保留审核元数据，恢复分类不自动恢复商品。此部署不代表搜索、SPU 聚合价格、订单支付或前端完成。
 
+## SKU 库存锁定
+
+在 `compose.yaml` 上叠加 `compose.product.yaml`，同步部署 product 和 gateway。启用 `product-db` 后，Flyway V14 为原有规格增加默认值为 0 的锁定量，并创建按订单号保存的预占记录。升级前备份商品库，暂停旧版商品写入进程。旧版本不识别锁定量，不能混用。
+
+在私有环境中为 product 与 order 配置相同的 `ORDER_SERVICE_TOKEN`，使用独立的至少 32 位随机字母数字串。不要提交真实值或复用登录密钥。未配置时写入返回 503。订单服务应在受保护的服务网络内直连 product，网关会移除 `X-Order-Service-Token`。会员查询依赖 user 的会话验证。库存回收任务默认开启，使用数据库时间，无需依赖订单服务在线。[接口约定](../backend/services/product/README.md#sku-库存锁定product-db)中的订单调用还需订单模块接入。
+
 ## 会员购物车基础
 
 购物车沿用 `product-db`，Flyway V12 持久化会员锁、购物项及 ADD 幂等记录。内部购物项 ID 不需要新数据库、Leaf 标签或发号初始化脚本。沿用商品/目录覆盖文件，并为 Compose 中的 product 配置 `USER_URL=http://user:9105`（直启默认 `http://localhost:9105`）。user 的既有本人资料接口负责通过 auth 校验会话及会员当前启用状态；需保持 user/auth/数据库/Redis 可达并沿用登录密钥配置。product 携带会员 Bearer 访问本人接口，不读取 user 数据库，也不信任客户端会员 ID 头。

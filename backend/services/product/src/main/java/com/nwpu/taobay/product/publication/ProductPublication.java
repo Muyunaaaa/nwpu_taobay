@@ -204,7 +204,12 @@ public class ProductPublication {
         for (String oldId : existing.keySet())
             if (!retained.contains(oldId)) {
                 try {
-                    db.update("DELETE FROM product_sku WHERE sku_id=? AND spu_id=?", oldId, spuId);
+                    int removed = db.update(
+                            "DELETE FROM product_sku WHERE sku_id=? AND spu_id=? AND locked_stock=0",
+                            oldId, spuId);
+                    if (removed != 1)
+                        throw new ResponseStatusException(
+                                HttpStatus.CONFLICT, "Reserved SKU cannot be removed");
                 } catch (DataIntegrityViolationException e) {
                     throw new ResponseStatusException(
                             HttpStatus.CONFLICT, "Referenced SKU cannot be removed", e);
@@ -214,7 +219,7 @@ public class ProductPublication {
             if (existing.containsKey(sku.id()))
                 db.update(
                         "UPDATE product_sku SET"
-                            + " specs=?,price=?,price_fen=?,market_price_fen=?,available_stock=?"
+                            + " specs=?,price=?,price_fen=?,market_price_fen=?,available_stock=?-locked_stock"
                             + " WHERE sku_id=? AND spu_id=?",
                         encode(sku.namedSpecs()),
                         sku.price(),
@@ -257,7 +262,9 @@ public class ProductPublication {
         List<AxisSnapshot> axes =
                 decode(p.get("sales_attributes"), new TypeReference<>() {}, List.of());
         var skuRows =
-                db.queryForList("SELECT * FROM product_sku WHERE spu_id=? ORDER BY sku_id", spuId);
+                db.queryForList(
+                        "SELECT s.*, available_stock + locked_stock AS on_hand"
+                                + " FROM product_sku s WHERE spu_id=? ORDER BY sku_id", spuId);
         var result = new ArrayList<Sku>();
         for (var row : skuRows) {
             Map<String, String> named =
@@ -288,7 +295,7 @@ public class ProductPublication {
                             market == null ? null : BigDecimal.valueOf(market, 2),
                             fen == null ? null : fen.toString(),
                             market == null ? null : market.toString(),
-                            ((Number) row.get("available_stock")).intValue()));
+                            ((Number) row.get("on_hand")).intValue()));
         }
         return new Detail(
                 spuId,

@@ -28,6 +28,8 @@ class ProductRouteTests {
                 "/",
                 exchange -> {
                     String response = exchange.getRequestURI().toString();
+                    if (exchange.getRequestHeaders().containsKey("X-Order-Service-Token"))
+                        response = "unexpected order service header";
                     if (!exchange.getRequestMethod().equals("GET")) {
                         response =
                                 exchange.getRequestMethod()
@@ -53,6 +55,16 @@ class ProductRouteTests {
     @AfterAll
     static void stopBackend() {
         if (backend != null) backend.stop(0);
+    }
+
+    @Test
+    void publicProductRouteStripsOrderServiceHeader() {
+        var headers = new org.springframework.http.HttpHeaders();
+        headers.set("X-Order-Service-Token", "test-only");
+        String path = "/mall4cloud_product/a/sku_stock_lock";
+        var response = http.postForEntity(
+                path, new org.springframework.http.HttpEntity<>("{}", headers), String.class);
+        assertThat(response.getBody()).startsWith("POST\n" + path + "\n");
     }
 
     @Test

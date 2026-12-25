@@ -67,6 +67,10 @@ public class ProductDeletion {
     }
 
     private Map<String, Object> remove(String spuId, Target target) {
+        if (Boolean.TRUE.equals(db.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM product_sku WHERE spu_id=? AND locked_stock>0)",
+                Boolean.class, spuId)))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Product has reserved stock");
         var skuIds =
                 db.query(
                         "SELECT sku_id FROM product_sku WHERE spu_id=? ORDER BY sku_id",

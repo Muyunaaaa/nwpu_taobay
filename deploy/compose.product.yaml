@@ -8,6 +8,10 @@ services:
         condition: service_healthy
     environment:
       SPRING_PROFILES_ACTIVE: product-db
+      ORDER_SERVICE_TOKEN: "${ORDER_SERVICE_TOKEN:-}"
       USER_URL: http://user:9105
       PRODUCT_DB_URL: jdbc:mysql://mysql:3306/taobay_product
       PRODUCT_DB_PASSWORD: "${PRODUCT_DB_PASSWORD:?Set PRODUCT_DB_PASSWORD}"
+  order:
+    environment:
+      ORDER_SERVICE_TOKEN: "${ORDER_SERVICE_TOKEN:-}"

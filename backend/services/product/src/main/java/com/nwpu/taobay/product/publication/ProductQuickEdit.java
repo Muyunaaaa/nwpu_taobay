@@ -122,7 +122,8 @@ public class ProductQuickEdit {
                     skuFields.add("price");
                 }
                 if (change.stock() != null) {
-                    skuColumns.add("available_stock=?");
+                    // Merchant stock includes units already reserved by unpaid orders.
+                    skuColumns.add("available_stock=?-locked_stock");
                     skuValues.add(change.stock());
                     skuFields.add("stock");
                 }
